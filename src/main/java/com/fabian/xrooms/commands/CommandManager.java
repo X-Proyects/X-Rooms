@@ -6,7 +6,6 @@ import com.fabian.xrooms.menus.RoomsMenu;
 import com.fabian.xrooms.models.Room;
 import com.fabian.xapi.colors.TextUtil;
 import com.fabian.xapi.scheduler.SchedulerUtil;
-import com.fabian.xrooms.utils.DebugLogger;
 import com.fabian.xrooms.utils.WorldEditUtils;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -157,7 +156,7 @@ public class CommandManager implements CommandExecutor, TabCompleter {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        DebugLogger.debug("CommandManager", "Command executed by " + sender.getName() + ": /xrooms " + String.join(" ", args));
+        plugin.getDebugLogger().debug("CommandManager", "Command executed by " + sender.getName() + ": /xrooms " + String.join(" ", args));
         if (args.length == 0) {
             if (sender instanceof Player) {
                 sendHelp((Player) sender);
@@ -175,7 +174,7 @@ public class CommandManager implements CommandExecutor, TabCompleter {
                 TextUtil.send(sender, plugin.getConfigManager().getMessage("no-permission"));
                 return true;
             }
-            DebugLogger.debug("CommandManager", "Reload command executed");
+            plugin.getDebugLogger().debug("CommandManager", "Reload command executed");
             if (plugin.getRoomListener() != null) {
                 plugin.getRoomListener().shutdown();
             }
@@ -211,13 +210,13 @@ public class CommandManager implements CommandExecutor, TabCompleter {
                     player.sendMessage(plugin.getConfigManager().getMessage("no-permission"));
                     return true;
                 }
-                java.util.UUID debugPlayer = DebugLogger.getDebugPlayer();
+                java.util.UUID debugPlayer = plugin.getDebugLogger().getDebugPlayer();
                 if (debugPlayer != null && debugPlayer.equals(player.getUniqueId())) {
-                    DebugLogger.setDebugPlayer(null);
+                    plugin.getDebugLogger().setDebugPlayer(null);
                     TextUtil.sendMessage(player,
                             plugin.getConfigManager().getPrefix() + "&7Debug mode: &cdisabled");
                 } else {
-                    DebugLogger.setDebugPlayer(player.getUniqueId());
+                    plugin.getDebugLogger().setDebugPlayer(player.getUniqueId());
                     TextUtil.sendMessage(player,
                             plugin.getConfigManager().getPrefix() + "&7Debug mode: &aenabled &7(messages sent to you)");
                 }
@@ -235,7 +234,7 @@ public class CommandManager implements CommandExecutor, TabCompleter {
                 TextUtil.send(sender, plugin.getConfigManager().getMessage("no-permission"));
                 return true;
             }
-            DebugLogger.debug("CommandManager", "ForceMessages command executed");
+            plugin.getDebugLogger().debug("CommandManager", "ForceMessages command executed");
             handleForceMessages(sender, args);
             return true;
         }
@@ -295,7 +294,7 @@ public class CommandManager implements CommandExecutor, TabCompleter {
             room.setMaxZ(Math.max(sel.min.getZ(), sel.max.getZ()));
 
             plugin.getRoomManager().createRoom(room);
-            DebugLogger.debug("CommandManager", "Room created: " + name);
+            plugin.getDebugLogger().debug("CommandManager", "Room created: " + name);
             player.sendMessage(plugin.getConfigManager().getMessage("room-created").replace("{name}", name));
             return true;
         }

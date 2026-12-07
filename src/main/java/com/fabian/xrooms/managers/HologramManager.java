@@ -4,7 +4,6 @@ import com.fabian.xrooms.XRooms;
 import com.fabian.xrooms.models.Room;
 import com.fabian.xrooms.models.RoomState;
 import com.fabian.xapi.colors.TextUtil;
-import com.fabian.xrooms.utils.DebugLogger;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 
@@ -58,7 +57,7 @@ public class HologramManager {
                 break;
         }
 
-        DebugLogger.debug("HologramManager", "Provider=" + getProviderName() + " (configured=" + configured + ", DH=" + hasDH + ", HD=" + hasHD + ")");
+        plugin.getDebugLogger().debug("HologramManager", "Provider=" + getProviderName() + " (configured=" + configured + ", DH=" + hasDH + ", HD=" + hasHD + ")");
 
         if (!"NONE".equals(configured) && !dhEnabled && !hdEnabled) {
             plugin.logWarning("No compatible hologram plugin found (DecentHolograms or HolographicDisplays). Holograms will be disabled.");
@@ -73,7 +72,7 @@ public class HologramManager {
 
     public void updateHolograms() {
         if (!dhEnabled && !hdEnabled) return;
-        DebugLogger.debug("HologramManager", "Updating holograms for " + plugin.getRoomManager().getAllRooms().size() + " room(s)");
+        plugin.getDebugLogger().debug("HologramManager", "Updating holograms for " + plugin.getRoomManager().getAllRooms().size() + " room(s)");
         for (Room room : plugin.getRoomManager().getAllRooms()) {
             if (!room.isHologramEnabled()) {
                 removeHologram(room.getName());
@@ -136,7 +135,7 @@ public class HologramManager {
                 }
             } catch (NoClassDefFoundError | Exception ignored) {}
         }
-        DebugLogger.debug("HologramManager", "Removed hologram for room: " + name);
+        plugin.getDebugLogger().debug("HologramManager", "Removed hologram for room: " + name);
     }
 
     private void updateDecentHologram(String name, Location loc, List<String> lines) {
@@ -191,7 +190,7 @@ public class HologramManager {
             } catch (Exception ignored) {}
         }
         hdHolograms.clear();
-        DebugLogger.debug("HologramManager", "All HD holograms cleaned up");
+        plugin.getDebugLogger().debug("HologramManager", "All HD holograms cleaned up");
     }
 
     private Location getCenter(Room room) {

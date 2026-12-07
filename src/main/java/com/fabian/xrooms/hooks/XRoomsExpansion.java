@@ -2,7 +2,6 @@ package com.fabian.xrooms.hooks;
 
 import com.fabian.xrooms.XRooms;
 import com.fabian.xrooms.models.Room;
-import com.fabian.xrooms.utils.DebugLogger;
 import me.clip.placeholderapi.expansion.PlaceholderExpansion;
 import org.bukkit.OfflinePlayer;
 import org.jetbrains.annotations.NotNull;
@@ -37,13 +36,13 @@ public class XRoomsExpansion extends PlaceholderExpansion {
 
     @Override
     public String onRequest(OfflinePlayer player, @NotNull String params) {
-        DebugLogger.debug("XRoomsExpansion", "Placeholder request: %xroom_" + params + (player != null ? " (player=" + player.getName() + ")" : ""));
+        plugin.getDebugLogger().debug("XRoomsExpansion", "Placeholder request: %xroom_" + params + (player != null ? " (player=" + player.getName() + ")" : ""));
 
         if (params.startsWith("maxplayers_")) {
             String roomName = params.substring(11);
             Room room = plugin.getRoomManager().getRoom(roomName);
             String result = room != null ? String.valueOf(room.getMaxPlayers()) : "0";
-            DebugLogger.debug("XRoomsExpansion", "  -> maxplayers_" + roomName + " = " + result);
+            plugin.getDebugLogger().debug("XRoomsExpansion", "  -> maxplayers_" + roomName + " = " + result);
             return result;
         }
 

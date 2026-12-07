@@ -1,12 +1,14 @@
 package com.fabian.xrooms.managers;
 
 import com.fabian.xrooms.XRooms;
-import com.fabian.xrooms.utils.DebugLogger;
 import org.bukkit.entity.Player;
 
 public class PermissionManager {
 
+    private final XRooms plugin;
+
     public PermissionManager(XRooms plugin) {
+        this.plugin = plugin;
     }
 
     public boolean hasAdmin(Player player) {
@@ -44,13 +46,13 @@ public class PermissionManager {
         // Check custom permission if set
         if (room.getPermission() != null && !room.getPermission().isEmpty()) {
             boolean has = player.hasPermission(room.getPermission());
-            DebugLogger.debug("PermissionManager", "canEnter: player=" + player.getName() + " room=" + room.getName() + " customPerm=" + has);
+            plugin.getDebugLogger().debug("PermissionManager", "canEnter: player=" + player.getName() + " room=" + room.getName() + " customPerm=" + has);
             if (has) return true;
         }
 
         // Default permission
         boolean has = player.hasPermission("xrooms.player." + room.getName().toLowerCase());
-        DebugLogger.debug("PermissionManager", "canEnter: player=" + player.getName() + " room=" + room.getName() + " defaultPerm=" + has);
+        plugin.getDebugLogger().debug("PermissionManager", "canEnter: player=" + player.getName() + " room=" + room.getName() + " defaultPerm=" + has);
         return has;
     }
 }

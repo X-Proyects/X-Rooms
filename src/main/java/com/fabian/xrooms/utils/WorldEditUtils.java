@@ -1,6 +1,7 @@
 package com.fabian.xrooms.utils;
 
 import com.fabian.xapi.scheduler.SchedulerUtil;
+import com.fabian.xapi.utils.DebugLogger;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
@@ -250,7 +251,7 @@ public class WorldEditUtils {
     public static void pasteSchematic(Plugin plugin, com.fabian.xrooms.models.Room room, Consumer<Boolean> callback) {
         File schematicsFolder = new File(plugin.getDataFolder(), "schematics");
         File file = new File(schematicsFolder, room.getName() + ".schem");
-        DebugLogger.debug("WorldEditUtils", "Pasting schematic for room " + room.getName() + " (file=" + file.getName() + ")");
+        DebugLogger.forPlugin(plugin).debug("WorldEditUtils", "Pasting schematic for room " + room.getName() + " (file=" + file.getName() + ")");
         if (!file.exists()) {
             invokeCallback(plugin, null, callback, false);
             return;
@@ -298,7 +299,7 @@ public class WorldEditUtils {
 
                 Runnable pasteAction = () -> {
                     try {
-                        DebugLogger.debug("WorldEditUtils", "Starting paste for room " + room.getName());
+                        DebugLogger.forPlugin(plugin).debug("WorldEditUtils", "Starting paste for room " + room.getName());
                         Object editSession = worldEdit.getClass().getMethod("newEditSession", Class.forName("com.sk89q.worldedit.world.World")).invoke(worldEdit, world);
                         Object pasteOperation = holder.getClass().getMethod("createPaste", Class.forName("com.sk89q.worldedit.extent.Extent")).invoke(holder, editSession);
                         pasteOperation.getClass().getMethod("to", blockVector3Class).invoke(pasteOperation, pastePos);
@@ -308,7 +309,7 @@ public class WorldEditUtils {
                         operationsClass.getMethod("complete", Class.forName("com.sk89q.worldedit.function.operation.Operation")).invoke(null, pasteOperation);
                         editSession.getClass().getMethod("close").invoke(editSession);
 
-                        DebugLogger.debug("WorldEditUtils", "Paste completed for room " + room.getName());
+                        DebugLogger.forPlugin(plugin).debug("WorldEditUtils", "Paste completed for room " + room.getName());
                         invokeCallback(plugin, anchorLoc, callback, true);
                     } catch (Exception e) {
                         e.printStackTrace();

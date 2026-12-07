@@ -1,7 +1,8 @@
 package com.fabian.xrooms.menus;
 
+import com.fabian.xapi.menu.Menu;
+import com.fabian.xrooms.XRooms;
 import com.fabian.xrooms.models.Room;
-import com.fabian.xrooms.utils.DebugLogger;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.InventoryClickEvent;
@@ -15,6 +16,7 @@ import java.util.Map;
 public class RoomsMenu extends Menu {
 
     private static final int ROOMS_PER_PAGE = 28;
+    private final XRooms xrooms;
     private final Map<Integer, Room> roomSlots = new HashMap<>();
     private final int page;
 
@@ -23,21 +25,24 @@ public class RoomsMenu extends Menu {
     }
 
     public RoomsMenu(int page) {
+        super(XRooms.getInstance());
+        this.xrooms = XRooms.getInstance();
         this.page = Math.max(0, page);
     }
 
     @Override
-    public String getMenuName() {
-        return plugin.getConfigManager().getMessageRaw("rooms-gui-title");
+    public String getTitle() {
+        return xrooms.getConfigManager().getMessageRaw("rooms-gui-title");
     }
 
     @Override
-    public int getSlots() {
+    public int getSize() {
         return 54;
     }
 
     @Override
-    public void handleMenu(InventoryClickEvent e) {
+    public void handleClick(InventoryClickEvent e) {
+        if (e.getCurrentItem() == null) return;
         Player p = (Player) e.getWhoClicked();
 
         if (e.getSlot() == 49) {
@@ -65,9 +70,9 @@ public class RoomsMenu extends Menu {
 
     @Override
     public void setMenuItems() {
-        List<Room> rooms = new ArrayList<>(plugin.getRoomManager().getAllRooms());
-        DebugLogger.debug("RoomsMenu", "Opening rooms menu (page=" + page + ") with " + rooms.size() + " room(s)");
-        fillBorders(Material.GRAY_STAINED_GLASS_PANE);
+        List<Room> rooms = new ArrayList<>(xrooms.getRoomManager().getAllRooms());
+        xrooms.getDebugLogger().debug("RoomsMenu", "Opening rooms menu (page=" + page + ") with " + rooms.size() + " room(s)");
+        fillBorder(createItem(Material.GRAY_STAINED_GLASS_PANE, " ", (List<String>) null));
         roomSlots.clear();
 
         int startIndex = page * ROOMS_PER_PAGE;
@@ -82,9 +87,9 @@ public class RoomsMenu extends Menu {
             inventory.setItem(slot, createItem(Material.CHEST,
                     "&b" + room.getDisplayName(),
                     Arrays.asList(
-                        plugin.getConfigManager().getMessageRaw("gui-room-id").replace("{id}", room.getName()),
-                        "",
-                        plugin.getConfigManager().getMessageRaw("gui-item-lore")
+                            xrooms.getConfigManager().getMessageRaw("gui-room-id").replace("{id}", room.getName()),
+                            "",
+                            xrooms.getConfigManager().getMessageRaw("gui-item-lore")
                     )));
             roomSlots.put(slot, room);
             slot++;
@@ -92,15 +97,15 @@ public class RoomsMenu extends Menu {
 
         if (page > 0) {
             inventory.setItem(48, createItem(Material.ARROW,
-                    plugin.getConfigManager().getMessageRaw("gui-back"), null));
+                    xrooms.getConfigManager().getMessageRaw("gui-back"), (List<String>) null));
         }
 
         inventory.setItem(49, createItem(Material.BARRIER,
-                plugin.getConfigManager().getMessageRaw("gui-close"), null));
+                xrooms.getConfigManager().getMessageRaw("gui-close"), (List<String>) null));
 
         if (endIndex < rooms.size()) {
             inventory.setItem(50, createItem(Material.ARROW,
-                    plugin.getConfigManager().getMessageRaw("gui-next-page"), null));
+                    xrooms.getConfigManager().getMessageRaw("gui-next-page"), (List<String>) null));
         }
     }
 }

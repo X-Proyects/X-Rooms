@@ -1,18 +1,15 @@
 package com.fabian.xrooms.listeners;
 
+import com.fabian.xapi.scheduler.SchedulerUtil;
+import com.fabian.xapi.utils.PlayerUtil;
+import com.fabian.xapi.utils.SoundUtil;
 import com.fabian.xrooms.XRooms;
 import com.fabian.xrooms.models.Room;
 import com.fabian.xrooms.models.RoomState;
-import com.fabian.xrooms.utils.DebugLogger;
-import com.fabian.xapi.scheduler.SchedulerUtil;
 import com.fabian.xrooms.utils.WorldEditUtils;
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
 import org.bukkit.Location;
 import org.bukkit.Material;
-import org.bukkit.NamespacedKey;
-import org.bukkit.Registry;
-import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.event.EventHandler;
@@ -31,7 +28,6 @@ import org.bukkit.inventory.PlayerInventory;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -66,7 +62,7 @@ public class RoomListener implements Listener {
                     if (left <= 0) {
                         // Start PVP
                         room.setState(RoomState.ACTIVE);
-                        DebugLogger.debug("RoomListener", "Room " + room.getName() + " state -> ACTIVE");
+                        plugin.getDebugLogger().debug("RoomListener", "Room " + room.getName() + " state -> ACTIVE");
                         startTimers.remove(room);
                         roomTimers.put(room, room.getPvpDuration());
                         room.setRemainingTime(room.getPvpDuration());
@@ -74,7 +70,7 @@ public class RoomListener implements Listener {
                         for (UUID id : new ArrayList<>(room.getAlivePlayers())) {
                             Player p = Bukkit.getPlayer(id);
                             if (p != null && p.isOnline()) {
-                                p.sendTitle(plugin.getConfigManager().getMessageRaw("title-fight"), "", 5, 20, 5);
+                                PlayerUtil.sendTitle(p, plugin.getConfigManager().getMessageRaw("title-fight"), "", 5, 20, 5);
                                 playSound(p, "ENTITY_ENDER_DRAGON_GROWL");
 
                                 if (!plugin.getConfigManager().isUseOwnInventory()) {
@@ -89,7 +85,7 @@ public class RoomListener implements Listener {
                         for (UUID id : new ArrayList<>(room.getAlivePlayers())) {
                             Player p = Bukkit.getPlayer(id);
                             if (p != null && p.isOnline()) {
-                                p.sendTitle(plugin.getConfigManager().getMessageRaw("title-countdown")
+                                PlayerUtil.sendTitle(p, plugin.getConfigManager().getMessageRaw("title-countdown")
                                         .replace("{time}", String.valueOf(left)), "", 5, 20, 5);
                                 playSound(p, "BLOCK_NOTE_BLOCK_PLING");
                             }
@@ -107,7 +103,7 @@ public class RoomListener implements Listener {
                         for (UUID id : new ArrayList<>(room.getAlivePlayers())) {
                             Player p = Bukkit.getPlayer(id);
                             if (p != null && p.isOnline()) {
-                                sendActionBar(p, msg);
+                                PlayerUtil.sendActionBar(p, msg);
                             }
                         }
                         roomTimers.put(room, left - 1);
@@ -162,49 +158,12 @@ public class RoomListener implements Listener {
         return item == null || item.getType() == Material.AIR;
     }
 
-    private void sendActionBar(Player p, String msg) {
-        String colored = ChatColor.translateAlternateColorCodes('&', msg);
-        try {
-            Class<?> componentClass = Class.forName("net.kyori.adventure.text.Component");
-            Object component = Class.forName("net.kyori.adventure.text.TextComponent")
-                    .getMethod("text", String.class).invoke(null, colored);
-            p.getClass().getMethod("sendActionBar", componentClass).invoke(p, component);
-        } catch (Exception e) {
-            try {
-                Object chatMessageType = Class.forName("net.md_5.bungee.api.ChatMessageType")
-                        .getEnumConstants()[3]; // ACTION_BAR
-                Object textComponent = Class.forName("net.md_5.bungee.api.chat.TextComponent")
-                        .getConstructor(String.class).newInstance(colored);
-                p.getClass().getMethod("sendActionBar", chatMessageType.getClass(),
-                        Class.forName("net.md_5.bungee.api.chat.BaseComponent[]"))
-                        .invoke(p, chatMessageType, new Object[]{textComponent});
-            } catch (Exception ignored) {}
-        }
-    }
-
     private void playSound(Player p, String soundName) {
         if (soundName == null || soundName.isEmpty()) return;
-        Sound sound = resolveSound(soundName);
-        if (sound != null) {
-            p.playSound(p.getLocation(), sound, 1.0f, 1.0f);
-        } else {
-            DebugLogger.debug("RoomListener", "Unknown sound: " + soundName);
+        if (SoundUtil.resolve(soundName) == null) {
+            plugin.getDebugLogger().debug("RoomListener", "Sound not in vanilla registry, trying raw key: " + soundName);
         }
-    }
-
-    private Sound resolveSound(String soundName) {
-        String normalized = soundName.trim().toLowerCase(Locale.ROOT).replace("_", ".");
-        try {
-            NamespacedKey key = NamespacedKey.minecraft(normalized);
-            Sound regSound = Registry.SOUNDS.get(key);
-            if (regSound != null) return regSound;
-        } catch (Throwable ignored) {}
-
-        try {
-            return Sound.valueOf(soundName.trim().toUpperCase(Locale.ROOT));
-        } catch (Throwable ignored) {
-            return null;
-        }
+        SoundUtil.play(p, soundName, 1.0f, 1.0f);
     }
 
     private void sendDeniedMessage(Player p, String msgKey, Room room) {
@@ -264,7 +223,7 @@ public class RoomListener implements Listener {
         Room previous = currentRooms.get(p.getUniqueId());
 
         if (room != null && previous == null) {
-            DebugLogger.debug("RoomListener", p.getName() + " entering room " + room.getName() + " (state=" + room.getState() + ")");
+            plugin.getDebugLogger().debug("RoomListener", p.getName() + " entering room " + room.getName() + " (state=" + room.getState() + ")");
             if (room.getState() != RoomState.WAITING) {
                 sendDeniedMessage(p, "pvp-already-started", room);
                 showBarrierBlock(p, to);
@@ -285,7 +244,7 @@ public class RoomListener implements Listener {
             }
             enterRoomRegion(p, room);
         } else if (room == null && previous != null) {
-            DebugLogger.debug("RoomListener", p.getName() + " leaving room " + previous.getName() + " (state=" + previous.getState() + ")");
+            plugin.getDebugLogger().debug("RoomListener", p.getName() + " leaving room " + previous.getName() + " (state=" + previous.getState() + ")");
             if (previous.getState() != RoomState.WAITING) {
                 sendDeniedMessage(p, "cannot-escape", previous);
                 showBarrierBlock(p, to);
@@ -310,7 +269,7 @@ public class RoomListener implements Listener {
         if (!room.getAlivePlayers().contains(p.getUniqueId())) {
             room.getAlivePlayers().add(p.getUniqueId());
         }
-        DebugLogger.debug("RoomListener", p.getName() + " entered room " + room.getName() + " (players=" + room.getAlivePlayers().size() + "/" + room.getMaxPlayers() + ")");
+        plugin.getDebugLogger().debug("RoomListener", p.getName() + " entered room " + room.getName() + " (players=" + room.getAlivePlayers().size() + "/" + room.getMaxPlayers() + ")");
 
         String key = p.getUniqueId() + ":" + room.getName();
         long now = System.currentTimeMillis();
@@ -332,9 +291,9 @@ public class RoomListener implements Listener {
         }
 
         if (showTitle) {
-            String title = plugin.getConfigManager().color(room.getEntryTitle().replace("{name}", room.getDisplayName()));
-            String subtitle = plugin.getConfigManager().color(room.getEntrySubtitle().replace("{name}", room.getDisplayName()));
-            p.sendTitle(title, subtitle, 10, 40, 10);
+            String title = room.getEntryTitle().replace("{name}", room.getDisplayName());
+            String subtitle = room.getEntrySubtitle().replace("{name}", room.getDisplayName());
+            PlayerUtil.sendTitle(p, title, subtitle, 10, 40, 10);
             playSound(p, room.getEntrySound());
         }
 
@@ -349,7 +308,7 @@ public class RoomListener implements Listener {
     private void leaveRoomRegion(Player p, Room room) {
         currentRooms.remove(p.getUniqueId());
         room.getAlivePlayers().remove(p.getUniqueId());
-        DebugLogger.debug("RoomListener", p.getName() + " left room " + room.getName() + " (players=" + room.getAlivePlayers().size() + ")");
+        plugin.getDebugLogger().debug("RoomListener", p.getName() + " left room " + room.getName() + " (players=" + room.getAlivePlayers().size() + ")");
         clearEffectsAndFly(p);
     }
 
@@ -402,7 +361,7 @@ public class RoomListener implements Listener {
         if (room.getState() == RoomState.ENDING) return;
         room.setState(RoomState.ENDING);
         room.setRemainingTime(-1);
-        DebugLogger.debug("RoomListener", "Room " + room.getName() + " state -> ENDING (players alive=" + room.getAlivePlayers().size() + ")");
+        plugin.getDebugLogger().debug("RoomListener", "Room " + room.getName() + " state -> ENDING (players alive=" + room.getAlivePlayers().size() + ")");
         roomTimers.remove(room);
         startTimers.remove(room);
 
@@ -453,7 +412,7 @@ public class RoomListener implements Listener {
         room.getAlivePlayers().clear();
         room.setRemainingTime(-1);
         room.setState(RoomState.WAITING);
-        DebugLogger.debug("RoomListener", "Room " + room.getName() + " state -> WAITING");
+        plugin.getDebugLogger().debug("RoomListener", "Room " + room.getName() + " state -> WAITING");
     }
 
     private void checkEndGame(Room room) {
@@ -462,7 +421,7 @@ public class RoomListener implements Listener {
         } else if (room.getState() == RoomState.STARTING && room.getAlivePlayers().size() < room.getMinPlayers()) {
             room.setState(RoomState.WAITING);
             room.setRemainingTime(-1);
-            DebugLogger.debug("RoomListener", "Room " + room.getName() + " state -> WAITING (below min players during start)");
+            plugin.getDebugLogger().debug("RoomListener", "Room " + room.getName() + " state -> WAITING (below min players during start)");
             startTimers.remove(room);
             for (UUID id : new ArrayList<>(room.getAlivePlayers())) {
                 Player p = Bukkit.getPlayer(id);
@@ -515,7 +474,7 @@ public class RoomListener implements Listener {
         if (!currentRooms.containsKey(p.getUniqueId())
                 && !plugin.getConfigManager().isUseOwnInventory()
                 && plugin.getInventoryManager().hasBackup(p)) {
-            DebugLogger.debug("RoomListener", "Restoring orphaned backup inventory for " + p.getName() + " on join");
+            plugin.getDebugLogger().debug("RoomListener", "Restoring orphaned backup inventory for " + p.getName() + " on join");
             plugin.getInventoryManager().restoreInventory(p);
             clearEffectsAndFly(p);
         }
@@ -527,7 +486,7 @@ public class RoomListener implements Listener {
         messageCooldowns.remove(p.getUniqueId());
         Room room = currentRooms.remove(p.getUniqueId());
         if (room != null) {
-            DebugLogger.debug("RoomListener", p.getName() + " quit while in room " + room.getName() + " (state=" + room.getState() + ")");
+            plugin.getDebugLogger().debug("RoomListener", p.getName() + " quit while in room " + room.getName() + " (state=" + room.getState() + ")");
             room.getAlivePlayers().remove(p.getUniqueId());
             clearEffectsAndFly(p);
 

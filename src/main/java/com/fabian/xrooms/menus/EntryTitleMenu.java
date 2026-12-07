@@ -1,58 +1,64 @@
 package com.fabian.xrooms.menus;
 
+import com.fabian.xapi.menu.Menu;
+import com.fabian.xrooms.XRooms;
 import com.fabian.xrooms.models.Room;
-import com.fabian.xrooms.utils.DebugLogger;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.InventoryClickEvent;
 
 import java.util.Arrays;
+import java.util.List;
 
 public class EntryTitleMenu extends Menu {
 
+    private final XRooms xrooms;
     private final Room room;
 
     public EntryTitleMenu(Room room) {
+        super(XRooms.getInstance());
+        this.xrooms = XRooms.getInstance();
         this.room = room;
     }
 
     @Override
-    public String getMenuName() {
-        return plugin.getConfigManager().getMessageRaw("gui-entry-title-menu-title").replace("{name}", room.getDisplayName());
+    public String getTitle() {
+        return xrooms.getConfigManager().getMessageRaw("gui-entry-title-menu-title").replace("{name}", room.getDisplayName());
     }
 
     @Override
-    public int getSlots() {
+    public int getSize() {
         return 27;
     }
 
     @Override
-    public void handleMenu(InventoryClickEvent e) {
+    public void handleClick(InventoryClickEvent e) {
+        if (e.getCurrentItem() == null) return;
         Player p = (Player) e.getWhoClicked();
-        DebugLogger.debug("EntryTitleMenu", p.getName() + " clicked slot " + e.getSlot() + " for room " + room.getName());
+        xrooms.getDebugLogger().debug("EntryTitleMenu", p.getName() + " clicked slot " + e.getSlot() + " for room " + room.getName());
 
         switch (e.getSlot()) {
             case 11: // Edit Title
-                plugin.getChatInputManager().requestInput(p, plugin.getConfigManager().getMessageRaw("chat-entry-title-prompt"), input -> {
+                xrooms.getChatInputManager().requestInput(p, xrooms.getConfigManager().getMessageRaw("chat-entry-title-prompt"), input -> {
                     room.setEntryTitle(input);
-                    plugin.getRoomManager().saveRoom(room);
-                    p.sendMessage(plugin.getConfigManager().getMessage("room-edited").replace("{room}", room.getName()));
+                    xrooms.getRoomManager().saveRoom(room);
+                    p.sendMessage(xrooms.getConfigManager().getMessage("room-edited").replace("{room}", room.getName()));
                     new EntryTitleMenu(room).open(p);
                 }, () -> new EntryTitleMenu(room).open(p));
                 break;
             case 13: // Edit Subtitle
-                plugin.getChatInputManager().requestInput(p, plugin.getConfigManager().getMessageRaw("chat-entry-subtitle-prompt"), input -> {
+                xrooms.getChatInputManager().requestInput(p, xrooms.getConfigManager().getMessageRaw("chat-entry-subtitle-prompt"), input -> {
                     room.setEntrySubtitle(input);
-                    plugin.getRoomManager().saveRoom(room);
-                    p.sendMessage(plugin.getConfigManager().getMessage("room-edited").replace("{room}", room.getName()));
+                    xrooms.getRoomManager().saveRoom(room);
+                    p.sendMessage(xrooms.getConfigManager().getMessage("room-edited").replace("{room}", room.getName()));
                     new EntryTitleMenu(room).open(p);
                 }, () -> new EntryTitleMenu(room).open(p));
                 break;
             case 15: // Reset to defaults
                 room.setEntryTitle("&b&l{name}");
                 room.setEntrySubtitle("");
-                plugin.getRoomManager().saveRoom(room);
-                p.sendMessage(plugin.getConfigManager().getMessage("room-edited").replace("{room}", room.getName()));
+                xrooms.getRoomManager().saveRoom(room);
+                p.sendMessage(xrooms.getConfigManager().getMessage("room-edited").replace("{room}", room.getName()));
                 new EntryTitleMenu(room).open(p);
                 break;
             case 22: // Back
@@ -63,32 +69,32 @@ public class EntryTitleMenu extends Menu {
 
     @Override
     public void setMenuItems() {
-        DebugLogger.debug("EntryTitleMenu", "Opening entry title menu for room " + room.getName());
-        fillBorders(Material.LIGHT_BLUE_STAINED_GLASS_PANE);
+        xrooms.getDebugLogger().debug("EntryTitleMenu", "Opening entry title menu for room " + room.getName());
+        fillBorder(createItem(Material.LIGHT_BLUE_STAINED_GLASS_PANE, " ", (List<String>) null));
 
         inventory.setItem(11, createItem(Material.OAK_SIGN,
-                plugin.getConfigManager().getMessageRaw("gui-entry-title"),
+                xrooms.getConfigManager().getMessageRaw("gui-entry-title"),
                 Arrays.asList(
-                        plugin.getConfigManager().getMessageRaw("gui-current-value").replace("{value}",
+                        xrooms.getConfigManager().getMessageRaw("gui-current-value").replace("{value}",
                                 room.getEntryTitle().replace("{name}", room.getDisplayName())),
                         "",
-                        plugin.getConfigManager().getMessageRaw("gui-click-to-edit")
+                        xrooms.getConfigManager().getMessageRaw("gui-click-to-edit")
                 )));
 
         inventory.setItem(13, createItem(Material.BIRCH_SIGN,
-                plugin.getConfigManager().getMessageRaw("gui-entry-subtitle"),
+                xrooms.getConfigManager().getMessageRaw("gui-entry-subtitle"),
                 Arrays.asList(
-                        plugin.getConfigManager().getMessageRaw("gui-current-value").replace("{value}",
+                        xrooms.getConfigManager().getMessageRaw("gui-current-value").replace("{value}",
                                 room.getEntrySubtitle().isEmpty() ? "&7(None)" : room.getEntrySubtitle()),
                         "",
-                        plugin.getConfigManager().getMessageRaw("gui-click-to-edit")
+                        xrooms.getConfigManager().getMessageRaw("gui-click-to-edit")
                 )));
 
         inventory.setItem(15, createItem(Material.BARRIER,
-                plugin.getConfigManager().getMessageRaw("gui-entry-reset"),
-                Arrays.asList(plugin.getConfigManager().getMessageRaw("gui-entry-reset-lore"))));
+                xrooms.getConfigManager().getMessageRaw("gui-entry-reset"),
+                Arrays.asList(xrooms.getConfigManager().getMessageRaw("gui-entry-reset-lore"))));
 
         inventory.setItem(22, createItem(Material.ARROW,
-                plugin.getConfigManager().getMessageRaw("gui-back"), null));
+                xrooms.getConfigManager().getMessageRaw("gui-back"), (List<String>) null));
     }
 }

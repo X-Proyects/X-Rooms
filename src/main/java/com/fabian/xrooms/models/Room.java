@@ -1,7 +1,7 @@
 package com.fabian.xrooms.models;
 
+import com.fabian.xrooms.XRooms;
 import lombok.Data;
-import com.fabian.xrooms.utils.DebugLogger;
 import org.bukkit.Location;
 import org.bukkit.inventory.ItemStack;
 
@@ -73,7 +73,7 @@ public class Room {
     }
 
     public void setState(RoomState state) {
-        DebugLogger.debug("Room", "Room '" + name + "' state changed: " + this.state + " -> " + state);
+        XRooms.debug("Room", "Room '" + name + "' state changed: " + this.state + " -> " + state);
         this.state = state;
     }
 }

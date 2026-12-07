@@ -1,15 +1,18 @@
 package com.fabian.xrooms.menus;
 
+import com.fabian.xapi.menu.Menu;
+import com.fabian.xrooms.XRooms;
 import com.fabian.xrooms.models.Room;
-import com.fabian.xrooms.utils.DebugLogger;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.InventoryClickEvent;
 
 import java.util.Arrays;
+import java.util.List;
 
 public class AbilitiesMenu extends Menu {
 
+    private final XRooms xrooms;
     private final Room room;
 
     // Ability key -> display config
@@ -30,21 +33,24 @@ public class AbilitiesMenu extends Menu {
     private static final int[] SLOTS = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23};
 
     public AbilitiesMenu(Room room) {
+        super(XRooms.getInstance());
+        this.xrooms = XRooms.getInstance();
         this.room = room;
     }
 
     @Override
-    public String getMenuName() {
-        return plugin.getConfigManager().getMessageRaw("gui-abilities-title").replace("{name}", room.getDisplayName());
+    public String getTitle() {
+        return xrooms.getConfigManager().getMessageRaw("gui-abilities-title").replace("{name}", room.getDisplayName());
     }
 
     @Override
-    public int getSlots() {
+    public int getSize() {
         return 36;
     }
 
     @Override
-    public void handleMenu(InventoryClickEvent e) {
+    public void handleClick(InventoryClickEvent e) {
+        if (e.getCurrentItem() == null) return;
         Player p = (Player) e.getWhoClicked();
 
         if (e.getSlot() == 31) {
@@ -56,28 +62,28 @@ public class AbilitiesMenu extends Menu {
             if (e.getSlot() == SLOTS[i]) {
                 String key = ABILITIES[i][0].toLowerCase();
                 int current = room.getAbilities().getOrDefault(key, 0);
-                int limit = plugin.getConfigManager().getAbilitiesLimits().getOrDefault(key, 5);
+                int limit = xrooms.getConfigManager().getAbilitiesLimits().getOrDefault(key, 5);
 
                 if (e.isShiftClick() && e.isLeftClick()) {
-                    String abilityName = plugin.getConfigManager().getMessageRaw("gui-ability-" + key);
-                    String prompt = plugin.getConfigManager().getMessageRaw("gui-ability-set-level-prompt")
+                    String abilityName = xrooms.getConfigManager().getMessageRaw("gui-ability-" + key);
+                    String prompt = xrooms.getConfigManager().getMessageRaw("gui-ability-set-level-prompt")
                             .replace("{ability}", abilityName);
-                    
-                    plugin.getChatInputManager().requestInput(p, prompt, input -> {
+
+                    xrooms.getChatInputManager().requestInput(p, prompt, input -> {
                         try {
                             int level = Integer.parseInt(input);
                             if (level > limit) {
-                                p.sendMessage(plugin.getConfigManager().getMessageRaw("gui-ability-limit-reached")
+                                p.sendMessage(xrooms.getConfigManager().getMessageRaw("gui-ability-limit-reached")
                                         .replace("{ability}", abilityName)
                                         .replace("{limit}", String.valueOf(limit)));
                                 level = limit;
                             }
                             room.getAbilities().put(key, Math.max(0, level));
-                            plugin.getRoomManager().saveRoom(room);
-                            p.sendMessage(plugin.getConfigManager().getMessage("room-edited").replace("{room}", room.getName()));
+                            xrooms.getRoomManager().saveRoom(room);
+                            p.sendMessage(xrooms.getConfigManager().getMessage("room-edited").replace("{room}", room.getName()));
                             this.open(p);
                         } catch (NumberFormatException ex) {
-                            p.sendMessage(plugin.getConfigManager().getMessage("invalid-number"));
+                            p.sendMessage(xrooms.getConfigManager().getMessage("invalid-number"));
                             this.open(p);
                         }
                     }, () -> this.open(p));
@@ -87,8 +93,8 @@ public class AbilitiesMenu extends Menu {
                 if (e.isLeftClick()) {
                     // Increase level with limit
                     if (current >= limit) {
-                        String abilityName = plugin.getConfigManager().getMessageRaw("gui-ability-" + key);
-                        p.sendMessage(plugin.getConfigManager().getMessageRaw("gui-ability-limit-reached")
+                        String abilityName = xrooms.getConfigManager().getMessageRaw("gui-ability-" + key);
+                        p.sendMessage(xrooms.getConfigManager().getMessageRaw("gui-ability-limit-reached")
                                 .replace("{ability}", abilityName)
                                 .replace("{limit}", String.valueOf(limit)));
                         return;
@@ -101,7 +107,7 @@ public class AbilitiesMenu extends Menu {
                     room.getAbilities().put(key, newLevel);
                 }
 
-                plugin.getRoomManager().saveRoom(room);
+                xrooms.getRoomManager().saveRoom(room);
                 // Refresh menu
                 new AbilitiesMenu(room).open(p);
                 return;
@@ -111,18 +117,18 @@ public class AbilitiesMenu extends Menu {
 
     @Override
     public void setMenuItems() {
-        DebugLogger.debug("AbilitiesMenu", "Opening abilities menu for room " + room.getName());
-        fillBorders(Material.PURPLE_STAINED_GLASS_PANE);
+        xrooms.getDebugLogger().debug("AbilitiesMenu", "Opening abilities menu for room " + room.getName());
+        fillBorder(createItem(Material.PURPLE_STAINED_GLASS_PANE, " ", (List<String>) null));
 
         for (int i = 0; i < ABILITIES.length; i++) {
             String key = ABILITIES[i][0].toLowerCase();
             String materialName = ABILITIES[i][1];
-            String displayName = plugin.getConfigManager().getMessageRaw("gui-ability-" + key);
+            String displayName = xrooms.getConfigManager().getMessageRaw("gui-ability-" + key);
             int level = room.getAbilities().getOrDefault(key, 0);
 
             String status = level > 0
-                    ? plugin.getConfigManager().getMessageRaw("gui-ability-status-on").replace("{level}", String.valueOf(level))
-                    : plugin.getConfigManager().getMessageRaw("gui-ability-status-off");
+                    ? xrooms.getConfigManager().getMessageRaw("gui-ability-status-on").replace("{level}", String.valueOf(level))
+                    : xrooms.getConfigManager().getMessageRaw("gui-ability-status-off");
 
             Material mat = Material.matchMaterial(materialName);
             if (mat == null) mat = Material.BARRIER;
@@ -134,14 +140,14 @@ public class AbilitiesMenu extends Menu {
                             "",
                             status,
                             "",
-                            plugin.getConfigManager().getMessageRaw("gui-ability-left-click"),
-                            plugin.getConfigManager().getMessageRaw("gui-ability-right-click"),
-                            plugin.getConfigManager().getMessageRaw("gui-ability-shift-click")
+                            xrooms.getConfigManager().getMessageRaw("gui-ability-left-click"),
+                            xrooms.getConfigManager().getMessageRaw("gui-ability-right-click"),
+                            xrooms.getConfigManager().getMessageRaw("gui-ability-shift-click")
                     )
             ));
         }
 
         inventory.setItem(31, createItem(Material.ARROW,
-                plugin.getConfigManager().getMessageRaw("gui-back"), null));
+                xrooms.getConfigManager().getMessageRaw("gui-back"), (List<String>) null));
     }
 }
