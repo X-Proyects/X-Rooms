@@ -2,7 +2,7 @@ package com.fabian.xrooms.managers;
 
 import com.fabian.xrooms.XRooms;
 import com.fabian.xrooms.utils.DebugLogger;
-import com.fabian.xrooms.utils.SchedulerUtil;
+import com.fabian.xapi.scheduler.SchedulerUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;

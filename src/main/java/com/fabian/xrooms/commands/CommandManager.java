@@ -4,9 +4,9 @@ import com.fabian.xrooms.XRooms;
 import com.fabian.xrooms.managers.ConfigManager;
 import com.fabian.xrooms.menus.RoomsMenu;
 import com.fabian.xrooms.models.Room;
-import com.fabian.xrooms.utils.ColorUtils;
+import com.fabian.xapi.colors.TextUtil;
+import com.fabian.xapi.scheduler.SchedulerUtil;
 import com.fabian.xrooms.utils.DebugLogger;
-import com.fabian.xrooms.utils.SchedulerUtil;
 import com.fabian.xrooms.utils.WorldEditUtils;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -67,6 +67,8 @@ public class CommandManager implements CommandExecutor, TabCompleter {
             completions.add("view-equipment");
             completions.add("winner-location");
             completions.add("schematic-reset");
+            completions.add("require-permission");
+            completions.add("permission");
             completions.add("title");
             completions.add("subtitle");
             return completions.stream()
@@ -93,20 +95,19 @@ public class CommandManager implements CommandExecutor, TabCompleter {
                 completions.add("movehere");
                 completions.add("move");
                 completions.add("line");
+                completions.add("toggle");
                 return completions.stream()
                         .filter(s -> s.startsWith(args[3].toLowerCase()))
                         .collect(Collectors.toList());
             } else if (args[2].equalsIgnoreCase("entry-sound") || args[2].equalsIgnoreCase("kill-sound")) {
                 List<String> soundNames = new ArrayList<>();
                 try {
-                    // Modern Paper/Folia: Sound is an interface, use Registry
                     org.bukkit.Registry<org.bukkit.Sound> registry = org.bukkit.Registry.SOUNDS;
                     for (org.bukkit.Sound sound : registry) {
                         soundNames.add(sound.getKey().getKey().toUpperCase().replace(".", "_"));
                     }
                 } catch (Exception | NoSuchFieldError ex) {
                     try {
-                        // Legacy Spigot: Sound is an Enum
                         for (Object s : org.bukkit.Sound.class.getEnumConstants()) {
                             soundNames.add(((Enum<?>) s).name());
                         }
@@ -117,7 +118,7 @@ public class CommandManager implements CommandExecutor, TabCompleter {
                         .filter(s -> s.startsWith(prefix))
                         .sorted()
                         .collect(Collectors.toList());
-            } else if (args[2].equalsIgnoreCase("schematic-reset")) {
+            } else if (args[2].equalsIgnoreCase("schematic-reset") || args[2].equalsIgnoreCase("require-permission")) {
                 completions.add("true");
                 completions.add("false");
                 return completions.stream()
@@ -125,7 +126,7 @@ public class CommandManager implements CommandExecutor, TabCompleter {
                         .collect(Collectors.toList());
             }
         }
-        
+
         if (args.length == 2 && args[0].equalsIgnoreCase("forcemessages")) {
             completions.add("new");
             completions.add("keep");
@@ -171,14 +172,26 @@ public class CommandManager implements CommandExecutor, TabCompleter {
         // Console-allowed commands
         if (sub.equals("reload")) {
             if (!sender.hasPermission("xrooms.admin.reload")) {
-                ColorUtils.send(sender, plugin.getConfigManager().getMessage("no-permission"));
+                TextUtil.send(sender, plugin.getConfigManager().getMessage("no-permission"));
                 return true;
             }
             DebugLogger.debug("CommandManager", "Reload command executed");
+            if (plugin.getRoomListener() != null) {
+                plugin.getRoomListener().shutdown();
+            }
+            if (plugin.getHologramManager() != null) {
+                plugin.getHologramManager().cleanup();
+            }
             plugin.getConfigManager().reload();
             plugin.getRoomManager().loadAll();
+            if (plugin.getHologramManager() != null) {
+                plugin.getHologramManager().detectProvider();
+            }
+            if (plugin.getRoomListener() != null) {
+                plugin.getRoomListener().reload();
+            }
             plugin.startSchematicTask();
-            ColorUtils.send(sender, plugin.getConfigManager().getMessage("plugin-reloaded"));
+            TextUtil.send(sender, plugin.getConfigManager().getMessage("plugin-reloaded"));
             return true;
         }
 
@@ -194,24 +207,24 @@ public class CommandManager implements CommandExecutor, TabCompleter {
         if (sub.equals("debug")) {
             if (sender instanceof Player) {
                 Player player = (Player) sender;
+                if (!plugin.getPermissionManager().canDebug(player)) {
+                    player.sendMessage(plugin.getConfigManager().getMessage("no-permission"));
+                    return true;
+                }
                 java.util.UUID debugPlayer = DebugLogger.getDebugPlayer();
                 if (debugPlayer != null && debugPlayer.equals(player.getUniqueId())) {
                     DebugLogger.setDebugPlayer(null);
-                    com.fabian.xrooms.utils.ColorUtils.sendComponent(player,
-                            com.fabian.xrooms.utils.ColorUtils.format(player,
-                            plugin.getConfigManager().getPrefix() + "&7Debug mode: &cdisabled"));
+                    TextUtil.sendMessage(player,
+                            plugin.getConfigManager().getPrefix() + "&7Debug mode: &cdisabled");
                 } else {
                     DebugLogger.setDebugPlayer(player.getUniqueId());
-                    com.fabian.xrooms.utils.ColorUtils.sendComponent(player,
-                            com.fabian.xrooms.utils.ColorUtils.format(player,
-                            plugin.getConfigManager().getPrefix() + "&7Debug mode: &aenabled &7(messages sent to you)"));
+                    TextUtil.sendMessage(player,
+                            plugin.getConfigManager().getPrefix() + "&7Debug mode: &aenabled &7(messages sent to you)");
                 }
             } else {
                 boolean dbg = plugin.getConfigManager().getConfig().getBoolean("debug", false);
-                plugin.getConfig().set("debug", !dbg);
-                plugin.saveConfig();
-                DebugLogger.setDebug(!dbg); // re-sync the unified debug flag immediately
-                ColorUtils.send(sender, com.fabian.xrooms.utils.ColorUtils.translateColors(
+                plugin.getConfigManager().setDebugPreservingComments(!dbg);
+                TextUtil.send(sender, TextUtil.translateColors(
                         plugin.getConfigManager().getPrefix() + "&7Debug mode: " + (!dbg ? "&aenabled &7(console)" : "&cdisabled")));
             }
             return true;
@@ -219,7 +232,7 @@ public class CommandManager implements CommandExecutor, TabCompleter {
 
         if (sub.equals("forcemessages")) {
             if (!sender.hasPermission("xrooms.admin.forcemessages")) {
-                ColorUtils.send(sender, plugin.getConfigManager().getMessage("no-permission"));
+                TextUtil.send(sender, plugin.getConfigManager().getMessage("no-permission"));
                 return true;
             }
             DebugLogger.debug("CommandManager", "ForceMessages command executed");
@@ -261,13 +274,8 @@ public class CommandManager implements CommandExecutor, TabCompleter {
             }
 
             String name = args[1];
-            // Path-traversal / name validation: reject names containing /, \, ..
-            // or any character outside [a-zA-Z0-9_-]. This prevents an admin (or a
-            // misconfigured permissions setup) from creating a room named e.g.
-            // "../../config" which would write or delete files outside the
-            // rooms folder.
-            if (!plugin.getRoomManager().isValidRoomName(name)) {
-                ColorUtils.send(sender, ColorUtils.translateColors(
+            if (!com.fabian.xrooms.managers.RoomManager.isValidRoomName(name)) {
+                TextUtil.send(sender, TextUtil.translateColors(
                         plugin.getConfigManager().getPrefix()
                                 + "&cInvalid room name. Use only letters, numbers, "
                                 + "underscores, and hyphens (1-32 chars)."));
@@ -303,11 +311,8 @@ public class CommandManager implements CommandExecutor, TabCompleter {
             }
 
             String name = args[1];
-            // Path-traversal / name validation (same as the create flow). Defends
-            // against /xrooms delete ../../config etc. doing arbitrary file
-            // deletion outside the rooms folder.
-            if (!plugin.getRoomManager().isValidRoomName(name)) {
-                ColorUtils.send(sender, ColorUtils.translateColors(
+            if (!com.fabian.xrooms.managers.RoomManager.isValidRoomName(name)) {
+                TextUtil.send(sender, TextUtil.translateColors(
                         plugin.getConfigManager().getPrefix()
                                 + "&cInvalid room name. Use only letters, numbers, "
                                 + "underscores, and hyphens (1-32 chars)."));
@@ -322,8 +327,6 @@ public class CommandManager implements CommandExecutor, TabCompleter {
             player.sendMessage(plugin.getConfigManager().getMessage("room-deleted").replace("{name}", name));
             return true;
         }
-
-
 
         if (sub.equals("redefine")) {
             if (!plugin.getPermissionManager().canEdit(player)) {
@@ -374,10 +377,15 @@ public class CommandManager implements CommandExecutor, TabCompleter {
                 player.sendMessage(plugin.getConfigManager().getMessage("room-not-found"));
                 return true;
             }
+            org.bukkit.World world = org.bukkit.Bukkit.getWorld(room.getWorldName());
+            if (world == null) {
+                player.sendMessage(plugin.getConfigManager().getMessage("room-not-found"));
+                return true;
+            }
             double cx = (room.getMinX() + room.getMaxX()) / 2.0;
             double cy = room.getMinY() + 1.0;
             double cz = (room.getMinZ() + room.getMaxZ()) / 2.0;
-            Location loc = new Location(org.bukkit.Bukkit.getWorld(room.getWorldName()), cx, cy, cz);
+            Location loc = new Location(world, cx, cy, cz);
             SchedulerUtil.teleport(player, loc);
             player.sendMessage(plugin.getConfigManager().getMessage("teleported").replace("{name}", room.getDisplayName()));
             return true;
@@ -397,7 +405,7 @@ public class CommandManager implements CommandExecutor, TabCompleter {
                 player.sendMessage(plugin.getConfigManager().getMessage("room-not-found"));
                 return true;
             }
-            
+
             player.sendMessage(plugin.getConfigManager().getMessage("saving-schematic"));
             WorldEditUtils.saveSchematic(plugin, room, player, success -> {
                 if (success) {
@@ -417,8 +425,7 @@ public class CommandManager implements CommandExecutor, TabCompleter {
                 return true;
             }
             if (args.length < 3) {
-                                player.sendMessage(plugin.getConfigManager().getMessage("usage").replace("{usage}", plugin.getConfigManager().getMessageRaw("usage-edit")));
-
+                player.sendMessage(plugin.getConfigManager().getMessage("usage").replace("{usage}", plugin.getConfigManager().getMessageRaw("usage-edit")));
                 return true;
             }
 
@@ -436,8 +443,9 @@ public class CommandManager implements CommandExecutor, TabCompleter {
                         player.sendMessage(plugin.getConfigManager().getMessage("usage").replace("{usage}", plugin.getConfigManager().getMessageRaw("usage-edit-rename").replace("{room}", roomName)));
                         return true;
                     }
-                    String newName = args[3];
-                    room.setDisplayName(newName);
+                    StringBuilder renameBuilder = new StringBuilder();
+                    for (int i = 3; i < args.length; i++) renameBuilder.append(args[i]).append(" ");
+                    room.setDisplayName(renameBuilder.toString().trim());
                     plugin.getRoomManager().saveRoom(room);
                     player.sendMessage(plugin.getConfigManager().getMessage("room-edited").replace("{room}", roomName));
                     break;
@@ -447,7 +455,8 @@ public class CommandManager implements CommandExecutor, TabCompleter {
                         return true;
                     }
                     try {
-                        room.setPvpDuration(Integer.parseInt(args[3]));
+                        int dur = Integer.parseInt(args[3]);
+                        room.setPvpDuration(dur < 0 ? -1 : dur);
                         plugin.getRoomManager().saveRoom(room);
                         player.sendMessage(plugin.getConfigManager().getMessage("room-edited").replace("{room}", roomName));
                     } catch (NumberFormatException e) {
@@ -460,9 +469,11 @@ public class CommandManager implements CommandExecutor, TabCompleter {
                         return true;
                     }
                     try {
-                        int num = Integer.parseInt(args[3]);
-                        if (num < 2) num = 2;
+                        int num = Math.max(2, Integer.parseInt(args[3]));
                         room.setMinPlayers(num);
+                        if (room.getMaxPlayers() < num) {
+                            room.setMaxPlayers(num);
+                        }
                         plugin.getRoomManager().saveRoom(room);
                         player.sendMessage(plugin.getConfigManager().getMessage("room-edited").replace("{room}", roomName));
                     } catch (NumberFormatException e) {
@@ -475,12 +486,36 @@ public class CommandManager implements CommandExecutor, TabCompleter {
                         return true;
                     }
                     try {
-                        room.setMaxPlayers(Integer.parseInt(args[3]));
+                        int num = Integer.parseInt(args[3]);
+                        int minAllowed = Math.max(2, room.getMinPlayers());
+                        if (num < minAllowed) {
+                            num = minAllowed;
+                        }
+                        room.setMaxPlayers(num);
                         plugin.getRoomManager().saveRoom(room);
                         player.sendMessage(plugin.getConfigManager().getMessage("room-edited").replace("{room}", roomName));
                     } catch (NumberFormatException e) {
                         player.sendMessage(plugin.getConfigManager().getMessage("invalid-number"));
                     }
+                    break;
+                case "require-permission":
+                    if (args.length < 4) {
+                        player.sendMessage(plugin.getConfigManager().getMessage("usage").replace("{usage}", "/xrooms edit " + roomName + " require-permission <true/false>"));
+                        return true;
+                    }
+                    room.setRequirePermission(Boolean.parseBoolean(args[3]));
+                    plugin.getRoomManager().saveRoom(room);
+                    player.sendMessage(plugin.getConfigManager().getMessage("room-edited").replace("{room}", roomName));
+                    break;
+                case "permission":
+                    if (args.length < 4) {
+                        player.sendMessage(plugin.getConfigManager().getMessage("usage").replace("{usage}", "/xrooms edit " + roomName + " permission <permission|none>"));
+                        return true;
+                    }
+                    String permArg = args[3];
+                    room.setPermission(permArg.equalsIgnoreCase("none") ? "" : permArg);
+                    plugin.getRoomManager().saveRoom(room);
+                    player.sendMessage(plugin.getConfigManager().getMessage("room-edited").replace("{room}", roomName));
                     break;
                 case "entry-sound":
                     if (args.length < 4) {
@@ -530,11 +565,19 @@ public class CommandManager implements CommandExecutor, TabCompleter {
                         return true;
                     }
                     if (args.length < 4) {
-                        player.sendMessage(plugin.getConfigManager().getMessage("usage").replace("{usage}", "/xroom edit " + roomName + " hologram <movehere/move/line>"));
+                        player.sendMessage(plugin.getConfigManager().getMessage("usage").replace("{usage}", "/xrooms edit " + roomName + " hologram <movehere/move/line/toggle>"));
                         return true;
                     }
                     String holoAction = args[3].toLowerCase();
                     switch (holoAction) {
+                        case "toggle":
+                            room.setHologramEnabled(!room.isHologramEnabled());
+                            plugin.getRoomManager().saveRoom(room);
+                            if (plugin.getHologramManager() != null) {
+                                plugin.getHologramManager().updateHolograms();
+                            }
+                            player.sendMessage(plugin.getConfigManager().getMessage("room-edited").replace("{room}", roomName));
+                            break;
                         case "movehere":
                             room.setHologramLocation(player.getLocation());
                             plugin.getRoomManager().saveRoom(room);
@@ -542,14 +585,14 @@ public class CommandManager implements CommandExecutor, TabCompleter {
                             break;
                         case "move":
                             if (args.length < 7) {
-                                player.sendMessage(plugin.getConfigManager().getMessage("usage").replace("{usage}", "/xroom edit " + roomName + " hologram move <x> <y> <z>"));
+                                player.sendMessage(plugin.getConfigManager().getMessage("usage").replace("{usage}", "/xrooms edit " + roomName + " hologram move <x> <y> <z>"));
                                 return true;
                             }
                             try {
                                 double x = Double.parseDouble(args[4]);
                                 double y = Double.parseDouble(args[5]);
-                                double xz = Double.parseDouble(args[6]);
-                                room.setHologramLocation(new Location(player.getWorld(), x, y, xz));
+                                double z = Double.parseDouble(args[6]);
+                                room.setHologramLocation(new Location(player.getWorld(), x, y, z));
                                 plugin.getRoomManager().saveRoom(room);
                                 player.sendMessage(plugin.getConfigManager().getMessage("room-edited").replace("{room}", roomName));
                             } catch (NumberFormatException e) {
@@ -558,7 +601,7 @@ public class CommandManager implements CommandExecutor, TabCompleter {
                             break;
                         case "line":
                             if (args.length < 6) {
-                                player.sendMessage(plugin.getConfigManager().getMessage("usage").replace("{usage}", "/xroom edit " + roomName + " hologram line <edit/add> ..."));
+                                player.sendMessage(plugin.getConfigManager().getMessage("usage").replace("{usage}", "/xrooms edit " + roomName + " hologram line <edit/add> ..."));
                                 return true;
                             }
                             String lineAction = args[4].toLowerCase();
@@ -570,7 +613,7 @@ public class CommandManager implements CommandExecutor, TabCompleter {
                                 player.sendMessage(plugin.getConfigManager().getMessage("room-edited").replace("{room}", roomName));
                             } else if (lineAction.equals("edit")) {
                                 if (args.length < 7) {
-                                    player.sendMessage(plugin.getConfigManager().getMessage("usage").replace("{usage}", "/xroom edit " + roomName + " hologram line edit <linea> <texto>"));
+                                    player.sendMessage(plugin.getConfigManager().getMessage("usage").replace("{usage}", "/xrooms edit " + roomName + " hologram line edit <line> <text>"));
                                     return true;
                                 }
                                 try {
@@ -610,10 +653,16 @@ public class CommandManager implements CommandExecutor, TabCompleter {
                     int level = 1;
                     if (args.length >= 5) {
                         try {
-                            level = Integer.parseInt(args[4]);
+                            level = Math.max(0, Integer.parseInt(args[4]));
                         } catch (NumberFormatException e) {
-                            level = 1;
+                            player.sendMessage(plugin.getConfigManager().getMessage("invalid-number"));
+                            return true;
                         }
+                    }
+
+                    int limit = plugin.getConfigManager().getAbilitiesLimits().getOrDefault(ability, 5);
+                    if (level > limit) {
+                        level = limit;
                     }
 
                     int current = room.getAbilities().getOrDefault(ability, 0);
@@ -625,12 +674,12 @@ public class CommandManager implements CommandExecutor, TabCompleter {
 
                     plugin.getRoomManager().saveRoom(room);
                     int newLevel = room.getAbilities().getOrDefault(ability, 0);
-                    String status = newLevel > 0 ? 
-                            plugin.getConfigManager().getMessageRaw("gui-ability-status-on").replace("{level}", String.valueOf(newLevel)) : 
+                    String status = newLevel > 0 ?
+                            plugin.getConfigManager().getMessageRaw("gui-ability-status-on").replace("{level}", String.valueOf(newLevel)) :
                             plugin.getConfigManager().getMessageRaw("gui-ability-status-off");
-                            
-                    plugin.getConfigManager().sendMessageRaw(player, 
-                        plugin.getConfigManager().getMessageRaw("room-edited").replace("{room}", roomName) 
+
+                    plugin.getConfigManager().sendMessageRaw(player,
+                        plugin.getConfigManager().getMessageRaw("room-edited").replace("{room}", roomName)
                         + " &7(" + status + "&7)"
                     );
                     break;
@@ -640,7 +689,7 @@ public class CommandManager implements CommandExecutor, TabCompleter {
                     break;
                 case "schematic-reset":
                     if (args.length < 4) {
-                        player.sendMessage(plugin.getConfigManager().getMessage("usage").replace("{usage}", "/xroom edit " + roomName + " schematic-reset <true/false>"));
+                        player.sendMessage(plugin.getConfigManager().getMessage("usage").replace("{usage}", "/xrooms edit " + roomName + " schematic-reset <true/false>"));
                         return true;
                     }
                     boolean enable = Boolean.parseBoolean(args[3]);
@@ -675,10 +724,10 @@ public class CommandManager implements CommandExecutor, TabCompleter {
 
     private void sendConsoleHelp(CommandSender sender) {
         ConfigManager cm = plugin.getConfigManager();
-        ColorUtils.send(sender, cm.getMessage("help-header"));
-        ColorUtils.send(sender, cm.color("&f" + cm.getMessage("help-reload")));
-        ColorUtils.send(sender, cm.color("&f" + cm.getMessage("help-console-only")));
-        ColorUtils.send(sender, cm.getMessage("help-footer"));
+        TextUtil.send(sender, cm.getMessage("help-header"));
+        TextUtil.send(sender, cm.color("&f" + cm.getMessage("help-reload")));
+        TextUtil.send(sender, cm.color("&f" + cm.getMessage("help-console-only")));
+        TextUtil.send(sender, cm.getMessage("help-footer"));
     }
 
     /**
@@ -690,21 +739,21 @@ public class CommandManager implements CommandExecutor, TabCompleter {
 
         if (args.length < 2) {
             // No mode specified — show current language + usage
-            ColorUtils.send(sender, cm.getMessage("force-messages-current").replace("{0}", currentLang));
-            ColorUtils.send(sender, cm.getMessage("force-messages-usage"));
+            TextUtil.send(sender, cm.getMessage("force-messages-current").replace("{0}", currentLang));
+            TextUtil.send(sender, cm.getMessage("force-messages-usage"));
             return;
         }
 
         String mode = args[1].toLowerCase(); // new or keep
 
         if (!mode.equals("new") && !mode.equals("keep")) {
-            ColorUtils.send(sender, cm.getMessage("force-messages-invalid-mode"));
-            ColorUtils.send(sender, cm.getMessage("force-messages-usage"));
+            TextUtil.send(sender, cm.getMessage("force-messages-invalid-mode"));
+            TextUtil.send(sender, cm.getMessage("force-messages-usage"));
             return;
         }
 
         if (args.length < 3) {
-            ColorUtils.send(sender, cm.getMessage("force-messages-usage"));
+            TextUtil.send(sender, cm.getMessage("force-messages-usage"));
             return;
         }
 
@@ -714,7 +763,7 @@ public class CommandManager implements CommandExecutor, TabCompleter {
             // Apply to ALL languages on disk
             java.util.List<String> langs = cm.getAvailableLanguages();
             if (langs.isEmpty()) {
-                ColorUtils.send(sender, cm.getMessage("language-not-found").replace("{0}", "none"));
+                TextUtil.send(sender, cm.getMessage("language-not-found").replace("{0}", "none"));
                 return;
             }
             int count = 0;
@@ -730,9 +779,9 @@ public class CommandManager implements CommandExecutor, TabCompleter {
             // Reload messages since the active language may have changed
             cm.reload();
             if (mode.equals("new")) {
-                ColorUtils.send(sender, cm.getMessage("force-messages-reset-all").replace("{0}", String.valueOf(count)));
+                TextUtil.send(sender, cm.getMessage("force-messages-reset-all").replace("{0}", String.valueOf(count)));
             } else {
-                ColorUtils.send(sender, cm.getMessage("force-messages-all").replace("{0}", String.valueOf(count)));
+                TextUtil.send(sender, cm.getMessage("force-messages-all").replace("{0}", String.valueOf(count)));
             }
         } else {
             // Apply to a specific language
@@ -743,7 +792,7 @@ public class CommandManager implements CommandExecutor, TabCompleter {
             boolean existsInJar = plugin.getResource("messages/" + lang + ".yml") != null;
 
             if (!existsOnDisk && !existsInJar) {
-                ColorUtils.send(sender, cm.getMessage("language-not-found").replace("{0}", String.join(", ", available)));
+                TextUtil.send(sender, cm.getMessage("language-not-found").replace("{0}", String.join(", ", available)));
                 return;
             }
 
@@ -755,7 +804,7 @@ public class CommandManager implements CommandExecutor, TabCompleter {
             }
 
             if (!success) {
-                ColorUtils.send(sender, cm.getMessage("language-not-found").replace("{0}", String.join(", ", available)));
+                TextUtil.send(sender, cm.getMessage("language-not-found").replace("{0}", String.join(", ", available)));
                 return;
             }
 
@@ -768,15 +817,15 @@ public class CommandManager implements CommandExecutor, TabCompleter {
 
             if (mode.equals("new")) {
                 if (isActiveLang) {
-                    ColorUtils.send(sender, cm.getMessage("force-messages-reset-success").replace("{0}", lang));
+                    TextUtil.send(sender, cm.getMessage("force-messages-reset-success").replace("{0}", lang));
                 } else {
-                    ColorUtils.send(sender, cm.getMessage("force-messages-reset-no-active").replace("{0}", lang));
+                    TextUtil.send(sender, cm.getMessage("force-messages-reset-no-active").replace("{0}", lang));
                 }
             } else {
                 if (isActiveLang) {
-                    ColorUtils.send(sender, cm.getMessage("force-messages-success").replace("{0}", lang));
+                    TextUtil.send(sender, cm.getMessage("force-messages-success").replace("{0}", lang));
                 } else {
-                    ColorUtils.send(sender, cm.getMessage("force-messages-no-changes").replace("{0}", lang));
+                    TextUtil.send(sender, cm.getMessage("force-messages-no-changes").replace("{0}", lang));
                 }
             }
         }

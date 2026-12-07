@@ -33,9 +33,13 @@ public class PermissionManager {
         return player.hasPermission("xrooms.admin.tp") || hasAdmin(player);
     }
 
+    public boolean canDebug(Player player) {
+        return player.hasPermission("xrooms.admin.debug") || hasAdmin(player);
+    }
+
     public boolean canEnter(Player player, com.fabian.xrooms.models.Room room) {
         if (!room.isRequirePermission()) return true;
-        if (hasAdmin(player)) return true;
+        if (hasAdmin(player) || player.hasPermission("xrooms.player.*")) return true;
 
         // Check custom permission if set
         if (room.getPermission() != null && !room.getPermission().isEmpty()) {

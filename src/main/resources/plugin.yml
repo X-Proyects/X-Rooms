@@ -12,6 +12,7 @@ commands:
     description: Main command for X-Rooms
     aliases: [xr, rooms, room]
 
+depend: [X-API]
 softdepend: [WorldEdit, FastAsyncWorldEdit, PlaceholderAPI, DecentHolograms, HolographicDisplays]
 
 permissions:
@@ -25,6 +26,7 @@ permissions:
       xrooms.admin.gui: true
       xrooms.admin.tp: true
       xrooms.admin.forcemessages: true
+      xrooms.admin.debug: true
       xrooms.admin.reload: true
   xrooms.admin.create:
     description: Allows creating new rooms
@@ -46,6 +48,9 @@ permissions:
     default: op
   xrooms.admin.forcemessages:
     description: "Allows force-updating message files"
+    default: op
+  xrooms.admin.debug:
+    description: "Allows toggling debug logging"
     default: op
   xrooms.player.*:
     description: Allows entering all rooms (for VIPs/Admins)

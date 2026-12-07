@@ -1,15 +1,18 @@
 package com.fabian.xrooms;
 
+import com.fabian.xapi.XAPI;
+import com.fabian.xapi.metrics.Metrics;
+import com.fabian.xapi.scheduler.SchedulerUtil;
+import com.fabian.xapi.scheduler.ServerSupport;
+import com.fabian.xapi.update.UpdateChecker;
 import com.fabian.xrooms.managers.ConfigManager;
 import com.fabian.xrooms.commands.CommandManager;
-import com.fabian.xrooms.managers.DependencyManager;
 import com.fabian.xrooms.managers.PermissionManager;
 import com.fabian.xrooms.managers.RoomManager;
 import com.fabian.xrooms.managers.HologramManager;
 import com.fabian.xrooms.managers.ChatInputManager;
 import com.fabian.xrooms.managers.InventoryManager;
 import com.fabian.xrooms.utils.DebugLogger;
-import com.fabian.xrooms.utils.SchedulerUtil;
 import lombok.Getter;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
@@ -32,7 +35,12 @@ public class XRooms extends JavaPlugin {
     private HologramManager hologramManager;
     private ChatInputManager chatInputManager;
     private InventoryManager inventoryManager;
-    private com.fabian.xrooms.utils.UpdateChecker updateChecker;
+    private com.fabian.xrooms.listeners.RoomListener roomListener;
+    private UpdateChecker updateChecker;
+    private Metrics metrics;
+
+    private Object hologramTask;
+    private Object schematicTask;
 
     @Override
     public void onEnable() {
@@ -40,6 +48,11 @@ public class XRooms extends JavaPlugin {
 
         // Initialize the unified debug system (canonical DebugLogger) before anything logs
         DebugLogger.init(this, "X-Rooms");
+
+        // Ensure X-API and shared Adventure libraries are initialized
+        DebugLogger.debug("Dependency", "Initializing X-API...");
+        XAPI.init(this);
+        XAPI.loadAdventureLibraries();
 
         try {
             // Initialize config managers first
@@ -52,10 +65,6 @@ public class XRooms extends JavaPlugin {
             Bukkit.getPluginManager().disablePlugin(this);
             return;
         }
-
-        // Load libraries before anything else
-        DebugLogger.debug("Dependency", "Initializing DependencyManager...");
-        new DependencyManager(this).loadDependencies();
 
         // Initialize remaining managers
         try {
@@ -74,8 +83,9 @@ public class XRooms extends JavaPlugin {
             DebugLogger.debug("Init", "InventoryManager initialized");
 
             // Register Listeners
+            this.roomListener = new com.fabian.xrooms.listeners.RoomListener(this);
             getServer().getPluginManager().registerEvents(new com.fabian.xrooms.listeners.MenuListener(), this);
-            getServer().getPluginManager().registerEvents(new com.fabian.xrooms.listeners.RoomListener(this), this);
+            getServer().getPluginManager().registerEvents(this.roomListener, this);
             DebugLogger.debug("Init", "Listeners registered (MenuListener, RoomListener)");
 
             // Hide namespaced commands (1.13+)
@@ -94,7 +104,7 @@ public class XRooms extends JavaPlugin {
             }
 
             // Hologram Task (static unified scheduler)
-            SchedulerUtil.runTaskTimer(this, () -> hologramManager.updateHolograms(), 20L, 100L);
+            this.hologramTask = SchedulerUtil.runTaskTimer(this, () -> hologramManager.updateHolograms(), 20L, 100L);
             DebugLogger.debug("Init", "Hologram update task scheduled");
 
             // Schematic Task
@@ -108,15 +118,11 @@ public class XRooms extends JavaPlugin {
             return;
         }
 
-        // Check for updates
+        // Check for updates via X-API
         if (configManager.getConfig().getBoolean("updates.check", true)) {
             DebugLogger.debug("Update", "Update checker enabled, scheduling check");
             final ConfigManager cm = configManager;
-            // X-Rooms has no LanguageManager — resolve update messages directly from
-            // the messages file, returning null for missing keys so the canonical
-            // English fallback kicks in. Localized files use {current}/{latest}/{link}
-            // placeholders which are mapped to the canonical %current%/%latest%/%url%.
-            this.updateChecker = new com.fabian.xrooms.utils.UpdateChecker(this, 134537, key -> {
+            this.updateChecker = XAPI.createUpdateChecker(this, 134537, key -> {
                 String raw = cm.getMessages().getString(key);
                 if (raw == null || raw.isEmpty()) return null;
                 return cm.getPrefix() + raw
@@ -128,22 +134,23 @@ public class XRooms extends JavaPlugin {
         }
 
         // Register update notification listener
-        final com.fabian.xrooms.utils.UpdateChecker ucRef = this.updateChecker;
+        final UpdateChecker ucRef = this.updateChecker;
         getServer().getPluginManager().registerEvents(new org.bukkit.event.Listener() {
             @EventHandler
             public void onPlayerJoin(org.bukkit.event.player.PlayerJoinEvent event) {
                 org.bukkit.entity.Player player = event.getPlayer();
-                if (!player.isOp() && !player.hasPermission("xrooms.admin")) return;
+                if (!permissionManager.hasAdmin(player)) return;
                 if (!configManager.getConfig().getBoolean("updates.notify-on-join", true)) return;
                 if (ucRef == null) return;
                 if (ucRef.isUpdateAvailable()) {
                     DebugLogger.debug("UpdateListener", "Notifying admin " + player.getName() + " about update");
                     String current = getDescription().getVersion();
                     String latest = ucRef.getLatestVersion();
-                    player.sendMessage(org.bukkit.ChatColor.translateAlternateColorCodes('&',
-                            "&8[&bX-Rooms&8] &eA new version is available: &a" + latest + " &e(current: &c" + current + "&e)"));
-                    player.sendMessage(org.bukkit.ChatColor.translateAlternateColorCodes('&',
-                            "&8[&bX-Rooms&8] &7Download it at: &f" + ucRef.getDownloadUrl()));
+                    player.sendMessage(configManager.getMessage("update-available")
+                            .replace("{latest}", latest != null ? latest : "?")
+                            .replace("{current}", current));
+                    player.sendMessage(configManager.getMessage("update-download")
+                            .replace("{link}", ucRef.getDownloadUrl()));
                 }
             }
         }, this);
@@ -157,12 +164,11 @@ public class XRooms extends JavaPlugin {
                 "&8[&bX-Rooms&8]   &aEnabled v" + getDescription().getVersion() + "! Enjoy rooms!"));
         Bukkit.getConsoleSender().sendMessage(ChatColor.translateAlternateColorCodes('&',
                 "&8[&bX-Rooms&8]   &fHolograms: &e" + hologramManager.getProviderName()
-                + " &7| &fLanguage: &e" + configManager.getConfig().getString("language", "en").toUpperCase()));
+                + " &7| &fLanguage: &e" + configManager.getConfig().getString("language", "en").toUpperCase()
+                + " &7| &fPlatform: &e" + ServerSupport.getServerType()));
         Bukkit.getConsoleSender().sendMessage(ChatColor.translateAlternateColorCodes('&',
                 "&8[&bX-Rooms&8] &7----------------------------------------------"));
     }
-
-    private Object schematicTask;
 
     public void startSchematicTask() {
         if (schematicTask != null) {
@@ -174,11 +180,6 @@ public class XRooms extends JavaPlugin {
         if (interval > 0) {
             long ticks = interval * 60 * 20L;
             DebugLogger.debug("SchematicTask", "Scheduled auto-reset task: interval=" + interval + "min, ticks=" + ticks);
-            // The static unified scheduler returns the task handle synchronously
-            // (BukkitTask on Spigot/Paper, TaskWrapper on Folia), so it can be captured
-            // directly in `schematicTask` for cancellation — without the handle the
-            // cancellation block above would never find the task, leading to N
-            // duplicate paste tasks after N `/xrooms reload` invocations.
             this.schematicTask = SchedulerUtil.runTaskTimer(this, () -> {
                 for (com.fabian.xrooms.models.Room room : roomManager.getAllRooms()) {
                     if (room.isSchematicEnabled() && room.getState() == com.fabian.xrooms.models.RoomState.WAITING) {
@@ -192,10 +193,10 @@ public class XRooms extends JavaPlugin {
     private void setupMetrics() {
         if (configManager.getConfig().getBoolean("metrics", true)) {
             try {
-                com.fabian.xrooms.metrics.Metrics metrics = new com.fabian.xrooms.metrics.Metrics(this, 30894);
-                metrics.addCustomChart(new com.fabian.xrooms.metrics.Metrics.SimplePie("total_rooms", () ->
+                this.metrics = XAPI.createMetrics(this, 30894);
+                this.metrics.addCustomChart(new Metrics.SimplePie("total_rooms", () ->
                         String.valueOf(roomManager.getAllRooms().size())));
-                metrics.addCustomChart(new com.fabian.xrooms.metrics.Metrics.SimplePie("language", () ->
+                this.metrics.addCustomChart(new Metrics.SimplePie("language", () ->
                         configManager.getConfig().getString("language", "en")));
             } catch (Exception e) {
                 logWarning("Could not start bStats Metrics: " + e.getMessage());
@@ -218,13 +219,26 @@ public class XRooms extends JavaPlugin {
     @Override
     public void onDisable() {
         DebugLogger.debug("Init", "Plugin disabling...");
+        if (hologramTask != null) {
+            SchedulerUtil.cancelTask(hologramTask);
+            hologramTask = null;
+        }
+        if (schematicTask != null) {
+            SchedulerUtil.cancelTask(schematicTask);
+            schematicTask = null;
+        }
+        if (roomListener != null) {
+            roomListener.shutdown();
+        }
         if (roomManager != null) {
             roomManager.saveAll();
         }
-        // Clean up all tracked HolographicDisplays holograms so they don't persist as
-        // orphaned ArmorStand entities in the world (and across restarts via HD's disk cache).
         if (hologramManager != null) {
             hologramManager.cleanup();
+        }
+        if (metrics != null) {
+            metrics.shutdown();
+            metrics = null;
         }
 
         Bukkit.getConsoleSender().sendMessage(ChatColor.translateAlternateColorCodes('&',

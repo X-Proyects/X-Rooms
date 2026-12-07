@@ -4,8 +4,8 @@ import com.fabian.xrooms.XRooms;
 import lombok.Getter;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
-import com.fabian.xrooms.utils.ColorUtils;
-import com.fabian.xrooms.utils.ConfigUpdater;
+import com.fabian.xapi.colors.TextUtil;
+import com.fabian.xapi.config.ConfigUpdater;
 import com.fabian.xrooms.utils.DebugLogger;
 
 import java.io.File;
@@ -21,11 +21,9 @@ public class ConfigManager {
     private final XRooms plugin;
     private FileConfiguration config;
     private FileConfiguration messages;
-    
+
     private String prefix;
-    private String entrySound;
-    private String killSound;
-    
+
     private boolean useOwnInventory;
     private int startCountdown;
     private String barrierMaterial;
@@ -33,9 +31,8 @@ public class ConfigManager {
     private int entryTitleCooldown;
     private int endDelay;
     private int autoResetInterval;
-    
+
     private final Map<String, Integer> abilitiesLimits = new HashMap<>();
-    private final Map<String, String> messageCache = new HashMap<>();
 
     public ConfigManager(XRooms plugin) {
         this.plugin = plugin;
@@ -47,30 +44,26 @@ public class ConfigManager {
             int currentVersion = currentConfig.getInt("code", 0);
             
             // Get internal version from resource
-            FileConfiguration internalConfig = YamlConfiguration.loadConfiguration(new java.io.InputStreamReader(plugin.getResource("config.yml")));
+            FileConfiguration internalConfig = YamlConfiguration.loadConfiguration(
+                    new InputStreamReader(plugin.getResource("config.yml"), StandardCharsets.UTF_8));
             int internalVersion = internalConfig.getInt("code", 0);
             
             if (currentVersion < internalVersion) {
                 DebugLogger.debug("ConfigManager", "Config outdated: v" + currentVersion + " -> v" + internalVersion);
-                plugin.logInfo("&eUpdating config.yml from version &f" + currentVersion + " &7to &a" + internalVersion);
+                plugin.logInfo("Updating config.yml from version " + currentVersion + " to " + internalVersion);
                 
-                // 1. Create backup (Copy instead of Rename to keep the file accessible for ConfigUpdater)
                 File backupFile = new File(plugin.getDataFolder(), "config_old.yml");
                 try {
                     com.google.common.io.Files.copy(configFile, backupFile);
                 } catch (java.io.IOException e) {
                     plugin.logWarning("Could not create backup of config.yml");
                 }
-                
-                // 2. The ConfigUpdater below will handle merging new keys and keeping old values.
-                // We don't need to saveResource(true) because that would wipe custom values.
             }
         } else {
             plugin.saveDefaultConfig();
         }
         
         try {
-            // This tool merges new keys from the JAR into the file on disk while preserving values.
             ConfigUpdater.update(plugin, "config.yml", configFile);
             DebugLogger.debug("ConfigManager", "ConfigUpdater merged config.yml");
         } catch (Exception e) {
@@ -82,31 +75,47 @@ public class ConfigManager {
         plugin.reloadConfig();
         this.config = plugin.getConfig();
         
-        // Ensure the code on disk is updated to the latest version
-        int internalVer = YamlConfiguration.loadConfiguration(new java.io.InputStreamReader(plugin.getResource("config.yml"))).getInt("code", 0);
+        // Update only the 'code:' line in-place so YAML comments remain intact
+        int internalVer = YamlConfiguration.loadConfiguration(
+                new InputStreamReader(plugin.getResource("config.yml"), StandardCharsets.UTF_8)).getInt("code", 0);
         if (this.config.getInt("code", 0) < internalVer) {
-            this.config.set("code", internalVer);
-            try {
-                this.config.save(configFile);
-            } catch (java.io.IOException ignored) {}
+            updateCodeLinePreservingComments(configFile, internalVer);
+            plugin.reloadConfig();
+            this.config = plugin.getConfig();
         }
 
         setupConfig();
         setupMessages();
-        DebugLogger.debug("ConfigManager", "ConfigManager fully initialized (language=" + config.getString("language", "es") + ")");
+        DebugLogger.debug("ConfigManager", "ConfigManager fully initialized (language=" + config.getString("language", "en") + ")");
+    }
+
+    private void updateCodeLinePreservingComments(File configFile, int newCode) {
+        try {
+            java.nio.file.Path path = configFile.toPath();
+            java.util.List<String> lines = java.nio.file.Files.readAllLines(path, StandardCharsets.UTF_8);
+            boolean replaced = false;
+            for (int i = 0; i < lines.size(); i++) {
+                if (lines.get(i).trim().startsWith("code:")) {
+                    lines.set(i, "code: " + newCode);
+                    replaced = true;
+                    break;
+                }
+            }
+            if (replaced) {
+                java.nio.file.Files.write(path, lines, StandardCharsets.UTF_8);
+            }
+        } catch (java.io.IOException ignored) {}
     }
 
     public void setupConfig() {
         this.prefix = color(config.getString("prefix", "&8[&bX-Rooms&8] &r"));
-        this.entrySound = config.getString("entry-sound", "ENTITY_PLAYER_LEVELUP");
-        this.killSound = config.getString("kill-sound", "ENTITY_EXPERIENCE_ORB_PICKUP");
-        
+
         this.useOwnInventory = config.getBoolean("room-settings.use-own-inventory", false);
-        this.startCountdown = config.getInt("room-settings.start-countdown", 3);
+        this.startCountdown = Math.max(0, config.getInt("room-settings.start-countdown", 3));
         this.barrierMaterial = config.getString("room-settings.barrier-material", "AIR");
         this.restoreOnQuit = config.getBoolean("room-settings.restore-on-quit", true);
         this.entryTitleCooldown = config.getInt("room-settings.entry-title-cooldown", -1);
-        this.endDelay = config.getInt("room-settings.end-delay", 3);
+        this.endDelay = Math.max(0, config.getInt("room-settings.end-delay", 3));
         this.autoResetInterval = config.getInt("schematics.auto-reset-interval", 30);
         
         abilitiesLimits.clear();
@@ -121,7 +130,7 @@ public class ConfigManager {
     }
 
     public void setupMessages() {
-        String lang = config.getString("language", "en");
+        String lang = config.getString("language", "en").toLowerCase();
         File messagesFile = new File(plugin.getDataFolder(), "messages/" + lang + ".yml");
 
         // Ensure at least en.yml and es.yml exist on disk
@@ -132,8 +141,12 @@ public class ConfigManager {
             plugin.saveResource("messages/es.yml", false);
         }
 
+        // Auto-extract bundled language if selected in config.yml (e.g. fr, ja, pt, ru, custom)
+        if (!messagesFile.exists() && plugin.getResource("messages/" + lang + ".yml") != null) {
+            plugin.saveResource("messages/" + lang + ".yml", false);
+        }
+
         if (messagesFile.exists()) {
-            // Update the current language file
             try {
                 ConfigUpdater.update(plugin, "messages/" + lang + ".yml", messagesFile);
             } catch (Exception e) {
@@ -167,7 +180,6 @@ public class ConfigManager {
         }
 
         this.messages = loaded;
-        messageCache.clear();
     }
 
     public String getMessage(String path) {
@@ -238,6 +250,28 @@ public class ConfigManager {
         return true;
     }
 
+    public void setDebugPreservingComments(boolean enabled) {
+        File configFile = new File(plugin.getDataFolder(), "config.yml");
+        try {
+            java.nio.file.Path path = configFile.toPath();
+            java.util.List<String> lines = java.nio.file.Files.readAllLines(path, StandardCharsets.UTF_8);
+            boolean replaced = false;
+            for (int i = 0; i < lines.size(); i++) {
+                if (lines.get(i).trim().startsWith("debug:")) {
+                    lines.set(i, "debug: " + enabled);
+                    replaced = true;
+                    break;
+                }
+            }
+            if (replaced) {
+                java.nio.file.Files.write(path, lines, StandardCharsets.UTF_8);
+            }
+        } catch (java.io.IOException ignored) {}
+        plugin.reloadConfig();
+        this.config = plugin.getConfig();
+        DebugLogger.setDebug(enabled);
+    }
+
     public void reload() {
         DebugLogger.debug("ConfigManager", "Reloading configuration...");
         plugin.reloadConfig();
@@ -250,14 +284,11 @@ public class ConfigManager {
     }
 
     public String color(String text) {
-        return ColorUtils.translateColors(text);
+        return TextUtil.translateColors(text);
     }
 
     public String setPlaceholders(org.bukkit.entity.Player player, String text) {
         if (text == null) return "";
-        if (org.bukkit.Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
-            return me.clip.placeholderapi.PlaceholderAPI.setPlaceholders(player, text);
-        }
-        return text;
+        return TextUtil.applyPapi(player, text);
     }
 }

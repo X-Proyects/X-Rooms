@@ -25,6 +25,7 @@ public class Room {
     // State
     private RoomState state = RoomState.WAITING;
     private List<UUID> alivePlayers = new ArrayList<>();
+    private int remainingTime = -1;
     
     // Region
     private String worldName;
@@ -61,10 +62,14 @@ public class Room {
     }
 
     public boolean isInside(Location loc) {
-        if (loc.getWorld() == null || !loc.getWorld().getName().equals(worldName)) return false;
-        return loc.getX() >= minX && loc.getX() <= maxX &&
-               loc.getY() >= minY && loc.getY() <= maxY &&
-               loc.getZ() >= minZ && loc.getZ() <= maxZ;
+        if (loc == null || loc.getWorld() == null || worldName == null) return false;
+        if (!loc.getWorld().getName().equals(worldName)) return false;
+        int bx = loc.getBlockX();
+        int by = loc.getBlockY();
+        int bz = loc.getBlockZ();
+        return bx >= Math.floor(minX) && bx <= Math.floor(maxX) &&
+               by >= Math.floor(minY) && by <= Math.floor(maxY) &&
+               bz >= Math.floor(minZ) && bz <= Math.floor(maxZ);
     }
 
     public void setState(RoomState state) {

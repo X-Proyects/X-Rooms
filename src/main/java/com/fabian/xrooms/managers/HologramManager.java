@@ -2,11 +2,14 @@ package com.fabian.xrooms.managers;
 
 import com.fabian.xrooms.XRooms;
 import com.fabian.xrooms.models.Room;
+import com.fabian.xrooms.models.RoomState;
+import com.fabian.xapi.colors.TextUtil;
 import com.fabian.xrooms.utils.DebugLogger;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
@@ -14,19 +17,50 @@ import java.util.stream.Collectors;
 public class HologramManager {
 
     private final XRooms plugin;
-    private final boolean dhEnabled;
-    private final boolean hdEnabled;
+    private boolean dhEnabled;
+    private boolean hdEnabled;
 
-    // Track HD holograms by room name to avoid recreating them every tick
+    // Track HD holograms by room name to avoid recreating them every update
     private final Map<String, com.gmail.filoghost.holographicdisplays.api.Hologram> hdHolograms = new ConcurrentHashMap<>();
 
     public HologramManager(XRooms plugin) {
         this.plugin = plugin;
-        this.dhEnabled = Bukkit.getPluginManager().isPluginEnabled("DecentHolograms");
-        this.hdEnabled = Bukkit.getPluginManager().isPluginEnabled("HolographicDisplays");
-        DebugLogger.debug("HologramManager", "Provider detection: DH=" + dhEnabled + " HD=" + hdEnabled);
+        detectProvider();
+    }
 
-        if (!dhEnabled && !hdEnabled) {
+    public void detectProvider() {
+        String configured = plugin.getConfig().getString("holograms.provider", "AUTO").trim().toUpperCase(Locale.ROOT);
+        boolean hasDH = Bukkit.getPluginManager().isPluginEnabled("DecentHolograms");
+        boolean hasHD = Bukkit.getPluginManager().isPluginEnabled("HolographicDisplays");
+
+        this.dhEnabled = false;
+        this.hdEnabled = false;
+
+        switch (configured) {
+            case "DECENTHOLOGRAMS":
+            case "DH":
+                this.dhEnabled = hasDH;
+                break;
+            case "HOLOGRAPHICDISPLAYS":
+            case "HD":
+                this.hdEnabled = hasHD;
+                break;
+            case "NONE":
+            case "DISABLED":
+                break;
+            case "AUTO":
+            default:
+                if (hasDH) {
+                    this.dhEnabled = true;
+                } else if (hasHD) {
+                    this.hdEnabled = true;
+                }
+                break;
+        }
+
+        DebugLogger.debug("HologramManager", "Provider=" + getProviderName() + " (configured=" + configured + ", DH=" + hasDH + ", HD=" + hasHD + ")");
+
+        if (!"NONE".equals(configured) && !dhEnabled && !hdEnabled) {
             plugin.logWarning("No compatible hologram plugin found (DecentHolograms or HolographicDisplays). Holograms will be disabled.");
         }
     }
@@ -38,6 +72,7 @@ public class HologramManager {
     }
 
     public void updateHolograms() {
+        if (!dhEnabled && !hdEnabled) return;
         DebugLogger.debug("HologramManager", "Updating holograms for " + plugin.getRoomManager().getAllRooms().size() + " room(s)");
         for (Room room : plugin.getRoomManager().getAllRooms()) {
             if (!room.isHologramEnabled()) {
@@ -58,16 +93,30 @@ public class HologramManager {
                 lines = plugin.getConfig().getStringList("holograms.default-lines");
             }
 
+            String timeStr;
+            if ((room.getState() == RoomState.ACTIVE || room.getState() == RoomState.STARTING) && room.getRemainingTime() >= 0) {
+                timeStr = room.getRemainingTime() + "s";
+            } else {
+                timeStr = room.getPvpDuration() == -1 ? "\u221e" : room.getPvpDuration() + "s";
+            }
+
+            String playersStr = String.valueOf(plugin.getRoomManager().countPlayersInRoom(room));
+            String maxStr = String.valueOf(room.getMaxPlayers());
+
             List<String> coloredLines = lines.stream()
-                    .map(line -> plugin.getConfigManager().color(line
-                            .replace("{name}", room.getDisplayName())
-                            .replace("{players}", String.valueOf(plugin.getRoomManager().countPlayersInRoom(room)))
-                            .replace("{max}", String.valueOf(room.getMaxPlayers()))
-                            .replace("{time}", room.getPvpDuration() == -1 ? "\u221e" : room.getPvpDuration() + "s")))
+                    .map(line -> {
+                        String replaced = line
+                                .replace("{name}", room.getDisplayName())
+                                .replace("{players}", playersStr)
+                                .replace("{max}", maxStr)
+                                .replace("{time}", timeStr);
+                        replaced = TextUtil.applyPapi(null, replaced);
+                        return plugin.getConfigManager().color(replaced);
+                    })
                     .collect(Collectors.toList());
 
             if (dhEnabled) updateDecentHologram(room.getName(), loc, coloredLines);
-            if (hdEnabled) updateHDHologram(room.getName(), loc, coloredLines);
+            else if (hdEnabled) updateHDHologram(room.getName(), loc, coloredLines);
         }
     }
 
@@ -109,12 +158,18 @@ public class HologramManager {
         try {
             com.gmail.filoghost.holographicdisplays.api.Hologram existing = hdHolograms.get(name);
 
-            if (existing != null) {
-                // Delete existing and recreate (avoids HD API compatibility issues)
-                existing.delete();
-                hdHolograms.remove(name);
+            if (existing != null && !existing.isDeleted()) {
+                if (existing.getWorld() == null || !existing.getWorld().equals(loc.getWorld())
+                        || existing.getLocation().distanceSquared(loc) > 0.01) {
+                    existing.teleport(loc);
+                }
+                existing.clearLines();
+                for (String text : lines) {
+                    existing.appendTextLine(text);
+                }
+                return;
             }
-            // Create new hologram
+
             com.gmail.filoghost.holographicdisplays.api.Hologram holo =
                     com.gmail.filoghost.holographicdisplays.api.HologramsAPI.createHologram(plugin, loc);
             for (String text : lines) {

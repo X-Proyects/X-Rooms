@@ -31,9 +31,9 @@ public class InventoryManager {
         File file = new File(playersFolder, p.getUniqueId().toString() + ".yml");
         FileConfiguration config = new YamlConfiguration();
 
-        // Save inventory as a List (proper YAML serialization)
-        config.set("inventory", Arrays.asList(p.getInventory().getContents()));
+        config.set("storage", Arrays.asList(p.getInventory().getStorageContents()));
         config.set("armor", Arrays.asList(p.getInventory().getArmorContents()));
+        config.set("offhand", p.getInventory().getItemInOffHand());
 
         try {
             config.save(file);
@@ -42,13 +42,21 @@ public class InventoryManager {
             e.printStackTrace();
         }
 
-        // Clear everything
+        clearPlayerInventory(p);
+    }
+
+    public void clearPlayerInventory(Player p) {
         p.getInventory().clear();
         p.getInventory().setArmorContents(new ItemStack[4]);
+        p.getInventory().setItemInOffHand(null);
         p.updateInventory();
     }
 
-    @SuppressWarnings("unchecked")
+    public boolean hasBackup(Player p) {
+        File file = new File(playersFolder, p.getUniqueId().toString() + ".yml");
+        return file.exists();
+    }
+
     public void restoreInventory(Player p) {
         File file = new File(playersFolder, p.getUniqueId().toString() + ".yml");
         if (!file.exists()) return;
@@ -56,12 +64,28 @@ public class InventoryManager {
 
         FileConfiguration config = YamlConfiguration.loadConfiguration(file);
 
-        // Restore inventory (handle both ItemStack and Map/ConfigurationSerialization)
-        if (config.contains("inventory")) {
+        if (config.contains("storage")) {
+            List<?> raw = config.getList("storage");
+            if (raw != null) {
+                List<ItemStack> storage = deserializeItemList(raw);
+                int expected = p.getInventory().getStorageContents().length;
+                ItemStack[] sized = new ItemStack[expected];
+                for (int i = 0; i < Math.min(expected, storage.size()); i++) {
+                    sized[i] = storage.get(i);
+                }
+                p.getInventory().setStorageContents(sized);
+            }
+        } else if (config.contains("inventory")) {
+            // Backward compatibility with legacy backups
             List<?> raw = config.getList("inventory");
             if (raw != null) {
                 List<ItemStack> inv = deserializeItemList(raw);
-                p.getInventory().setContents(inv.toArray(new ItemStack[0]));
+                int expected = p.getInventory().getContents().length;
+                ItemStack[] sized = new ItemStack[expected];
+                for (int i = 0; i < Math.min(expected, inv.size()); i++) {
+                    sized[i] = inv.get(i);
+                }
+                p.getInventory().setContents(sized);
             }
         }
 
@@ -69,13 +93,20 @@ public class InventoryManager {
             List<?> raw = config.getList("armor");
             if (raw != null) {
                 List<ItemStack> armor = deserializeItemList(raw);
-                p.getInventory().setArmorContents(armor.toArray(new ItemStack[0]));
+                ItemStack[] sized = new ItemStack[4];
+                for (int i = 0; i < Math.min(4, armor.size()); i++) {
+                    sized[i] = armor.get(i);
+                }
+                p.getInventory().setArmorContents(sized);
             }
         }
 
-        p.updateInventory();
+        if (config.contains("offhand")) {
+            ItemStack offhand = config.getItemStack("offhand");
+            p.getInventory().setItemInOffHand(offhand);
+        }
 
-        // Delete the file after restoring
+        p.updateInventory();
         file.delete();
     }
 

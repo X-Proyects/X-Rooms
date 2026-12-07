@@ -59,15 +59,20 @@ public class RoomManager {
 
     public void deleteRoom(String name) {
         DebugLogger.debug("RoomManager", "Deleting room: " + name);
-        // Remove the hologram (both DecentHolograms and HolographicDisplays) for this
-        // room BEFORE removing the in-memory Room entry, otherwise the hologram would
-        // be orphaned in the world (and re-persisted by DH/HD on next restart).
         if (plugin.getHologramManager() != null) {
             plugin.getHologramManager().removeHologram(name);
         }
-        rooms.remove(name.toLowerCase());
+        Room removed = rooms.remove(name.toLowerCase());
         File file = new File(roomsFolder, name.toLowerCase() + ".yml");
         if (file.exists()) file.delete();
+
+        File schematicsFolder = new File(plugin.getDataFolder(), "schematics");
+        if (schematicsFolder.exists()) {
+            File schemExact = new File(schematicsFolder, (removed != null ? removed.getName() : name) + ".schem");
+            if (schemExact.exists()) schemExact.delete();
+            File schemLower = new File(schematicsFolder, name.toLowerCase() + ".schem");
+            if (schemLower.exists()) schemLower.delete();
+        }
     }
 
     public Room getRoom(String name) {
@@ -108,9 +113,10 @@ public class RoomManager {
             room.setPermission(config.getString("permission", ""));
             room.setRequirePermission(config.getBoolean("require-permission", false));
             
-            int minP = config.getInt("min-players", 2);
-            room.setMinPlayers(Math.max(2, minP));
-            room.setMaxPlayers(config.getInt("max-players", 10));
+            int minP = Math.max(2, config.getInt("min-players", 2));
+            int maxP = Math.max(minP, config.getInt("max-players", 10));
+            room.setMinPlayers(minP);
+            room.setMaxPlayers(maxP);
             room.setPvpDuration(config.getInt("pvp-duration", -1));
             
             room.setHologramEnabled(config.getBoolean("hologram.enabled", true));

@@ -27,7 +27,7 @@ public class XRoomsExpansion extends PlaceholderExpansion {
 
     @Override
     public @NotNull String getVersion() {
-        return "1.0";
+        return plugin.getDescription().getVersion();
     }
 
     @Override
@@ -38,9 +38,7 @@ public class XRoomsExpansion extends PlaceholderExpansion {
     @Override
     public String onRequest(OfflinePlayer player, @NotNull String params) {
         DebugLogger.debug("XRoomsExpansion", "Placeholder request: %xroom_" + params + (player != null ? " (player=" + player.getName() + ")" : ""));
-        // %xroom_maxplayers_<room>%
-        // %xroom_minplayers_<room>%
-        
+
         if (params.startsWith("maxplayers_")) {
             String roomName = params.substring(11);
             Room room = plugin.getRoomManager().getRoom(roomName);
@@ -54,7 +52,7 @@ public class XRoomsExpansion extends PlaceholderExpansion {
             Room room = plugin.getRoomManager().getRoom(roomName);
             return room != null ? String.valueOf(room.getMinPlayers()) : "0";
         }
-        
+
         if (params.startsWith("players_")) {
             String roomName = params.substring(8);
             Room room = plugin.getRoomManager().getRoom(roomName);
@@ -65,8 +63,12 @@ public class XRoomsExpansion extends PlaceholderExpansion {
             String roomName = params.substring(5);
             Room room = plugin.getRoomManager().getRoom(roomName);
             if (room == null) return "0";
+            if ((room.getState() == com.fabian.xrooms.models.RoomState.ACTIVE
+                    || room.getState() == com.fabian.xrooms.models.RoomState.STARTING)
+                    && room.getRemainingTime() >= 0) {
+                return room.getRemainingTime() + "s";
+            }
             if (room.getPvpDuration() == -1) return "∞";
-            // Logic for active countdown could go here
             return room.getPvpDuration() + "s";
         }
 

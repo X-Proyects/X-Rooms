@@ -23,7 +23,7 @@
 #   - Per-room min/max players, time limits, and cooldowns
 #   - PlaceholderAPI expansion with room-related placeholders
 #
-# Supported versions: 1.8.8 - 1.21.x (Paper, Spigot)
+# Supported versions: 1.13 - 1.21.x (Paper, Spigot)
 
 # [ SYSTEM SETTINGS ]
 # Internal configuration version. Do not change this value.
@@ -34,7 +34,7 @@ code: 2
 prefix: "&8[&bX-Rooms&8]&r "
 
 # Plugin language (files located in messages/ folder).
-# Available: en (English), es (Spanish), ja (Japanese), pt (Portuguese), ru (Russian), custom
+# Available: en (English), es (Spanish), fr (French), ja (Japanese), pt (Portuguese), ru (Russian), custom
 language: "en"
 
 # ------------------------------------------------------------------------------

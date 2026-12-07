@@ -1,5 +1,6 @@
 package com.fabian.xrooms.utils;
 
+import com.fabian.xapi.scheduler.SchedulerUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
@@ -27,8 +28,15 @@ public class WorldEditUtils {
         }
     }
 
+    private static boolean isFaweEnabled() {
+        return Bukkit.getPluginManager().isPluginEnabled("FastAsyncWorldEdit");
+    }
+
     public static RegionSelection getSelection(Player player) {
         Plugin wePlugin = Bukkit.getPluginManager().getPlugin("WorldEdit");
+        if (wePlugin == null) {
+            wePlugin = Bukkit.getPluginManager().getPlugin("FastAsyncWorldEdit");
+        }
         if (wePlugin == null) return null;
 
         boolean isModern = false;
@@ -39,10 +47,8 @@ public class WorldEditUtils {
 
         try {
             if (isModern) {
-                // Modern WorldEdit 7+ or FAWE 2+
                 return getModernSelection(player);
             } else {
-                // Legacy WorldEdit 6 (1.8.8)
                 return getLegacySelection(player, wePlugin);
             }
         } catch (Exception e) {
@@ -50,12 +56,11 @@ public class WorldEditUtils {
             if (e instanceof java.lang.reflect.InvocationTargetException) {
                 cause = e.getCause();
             }
-            
+
             if (cause != null && cause.getClass().getSimpleName().equals("IncompleteRegionException")) {
-                // Selection is not finished yet, just return null
                 return null;
             }
-            
+
             e.printStackTrace();
             return null;
         }
@@ -63,16 +68,14 @@ public class WorldEditUtils {
 
     private static RegionSelection getModernSelection(Player player) throws Exception {
         Class<?> bukkitAdapterClass = Class.forName("com.sk89q.worldedit.bukkit.BukkitAdapter");
-        
-        // Adapt Player
+
         Method adaptPlayerMethod = bukkitAdapterClass.getMethod("adapt", Player.class);
         Object localPlayer = adaptPlayerMethod.invoke(null, player);
 
-        // Get Session
         Class<?> worldEditClass = Class.forName("com.sk89q.worldedit.WorldEdit");
         Object worldEditInstance = worldEditClass.getMethod("getInstance").invoke(null);
         Object sessionManager = worldEditInstance.getClass().getMethod("getSessionManager").invoke(worldEditInstance);
-        
+
         Method getSessionMethod = null;
         for (Method m : sessionManager.getClass().getMethods()) {
             if (m.getName().equals("get") && m.getParameterCount() == 1) {
@@ -85,27 +88,25 @@ public class WorldEditUtils {
         if (getSessionMethod == null) throw new NoSuchMethodException("Could not find SessionManager.get()");
         Object session = getSessionMethod.invoke(sessionManager, localPlayer);
 
-        // Get World
         Method adaptWorldMethod = bukkitAdapterClass.getMethod("adapt", org.bukkit.World.class);
         Object world = adaptWorldMethod.invoke(null, player.getWorld());
 
-        // Get Selection
         Method getSelectionMethod = session.getClass().getMethod("getSelection", Class.forName("com.sk89q.worldedit.world.World"));
         Object region = getSelectionMethod.invoke(session, world);
-        
+
         if (region == null) return null;
-        
+
         Object min = region.getClass().getMethod("getMinimumPoint").invoke(region);
         Object max = region.getClass().getMethod("getMaximumPoint").invoke(region);
-        
+
         double minX = ((Number) min.getClass().getMethod("getX").invoke(min)).doubleValue();
         double minY = ((Number) min.getClass().getMethod("getY").invoke(min)).doubleValue();
         double minZ = ((Number) min.getClass().getMethod("getZ").invoke(min)).doubleValue();
-        
+
         double maxX = ((Number) max.getClass().getMethod("getX").invoke(max)).doubleValue();
         double maxY = ((Number) max.getClass().getMethod("getY").invoke(max)).doubleValue();
         double maxZ = ((Number) max.getClass().getMethod("getZ").invoke(max)).doubleValue();
-        
+
         return new RegionSelection(
             new Location(player.getWorld(), minX, minY, minZ),
             new Location(player.getWorld(), maxX, maxY, maxZ),
@@ -116,19 +117,31 @@ public class WorldEditUtils {
     private static RegionSelection getLegacySelection(Player player, Plugin wePlugin) throws Exception {
         Method getSelectionMethod = wePlugin.getClass().getMethod("getSelection", Player.class);
         Object selection = getSelectionMethod.invoke(wePlugin, player);
-        
+
         if (selection == null) return null;
-        
+
         Location min = (Location) selection.getClass().getMethod("getMinimumPoint").invoke(selection);
         Location max = (Location) selection.getClass().getMethod("getMaximumPoint").invoke(selection);
-        
+
         return new RegionSelection(min, max, player.getWorld().getName());
     }
-    public static void saveSchematic(org.bukkit.plugin.Plugin plugin, com.fabian.xrooms.models.Room room, Player player) {
+
+    public static void saveSchematic(Plugin plugin, com.fabian.xrooms.models.Room room, Player player) {
         saveSchematic(plugin, room, player, null);
     }
 
-    public static void saveSchematic(org.bukkit.plugin.Plugin plugin, com.fabian.xrooms.models.Room room, Player player, Consumer<Boolean> callback) {
+    private static void invokeCallback(Plugin plugin, Location loc, Consumer<Boolean> callback, boolean result) {
+        if (callback != null) {
+            if (loc == null && SchedulerUtil.isFolia()) {
+                callback.accept(result);
+            } else {
+                SchedulerUtil.runRegion(plugin, loc, () -> callback.accept(result));
+            }
+        }
+    }
+
+    public static void saveSchematic(Plugin plugin, com.fabian.xrooms.models.Room room, Player player, Consumer<Boolean> callback) {
+        Location callbackLoc = player.getLocation();
         File schematicsFolder = new File(plugin.getDataFolder(), "schematics");
         if (!schematicsFolder.exists()) schematicsFolder.mkdirs();
         File file = new File(schematicsFolder, room.getName() + ".schem");
@@ -136,12 +149,11 @@ public class WorldEditUtils {
         try {
             Class<?> bukkitAdapterClass = Class.forName("com.sk89q.worldedit.bukkit.BukkitAdapter");
             Class<?> worldEditClass = Class.forName("com.sk89q.worldedit.WorldEdit");
-            
-            // Get Selection
+
             Object localPlayer = bukkitAdapterClass.getMethod("adapt", Player.class).invoke(null, player);
             Object worldEdit = worldEditClass.getMethod("getInstance").invoke(null);
             Object sessionManager = worldEdit.getClass().getMethod("getSessionManager").invoke(worldEdit);
-            
+
             Method getSessionMethod = null;
             for (Method m : sessionManager.getClass().getMethods()) {
                 if (m.getName().equals("get") && m.getParameterCount() == 1 && m.getParameterTypes()[0].isAssignableFrom(localPlayer.getClass())) {
@@ -150,7 +162,7 @@ public class WorldEditUtils {
                 }
             }
             if (getSessionMethod == null) {
-                if (callback != null) Bukkit.getScheduler().runTask(plugin, () -> callback.accept(false));
+                invokeCallback(plugin, callbackLoc, callback, false);
                 return;
             }
             Object session = getSessionMethod.invoke(sessionManager, localPlayer);
@@ -160,142 +172,159 @@ public class WorldEditUtils {
                 region = session.getClass().getMethod("getSelection", Class.forName("com.sk89q.worldedit.world.World")).invoke(session, world);
             } catch (java.lang.reflect.InvocationTargetException e) {
                 if (e.getCause() != null && e.getCause().getClass().getSimpleName().equals("IncompleteRegionException")) {
-                    if (callback != null) Bukkit.getScheduler().runTask(plugin, () -> callback.accept(false));
+                    invokeCallback(plugin, callbackLoc, callback, false);
                     return;
                 }
                 throw e;
             }
 
             if (region == null) {
-                if (callback != null) Bukkit.getScheduler().runTask(plugin, () -> callback.accept(false));
+                invokeCallback(plugin, callbackLoc, callback, false);
                 return;
             }
 
-            // Copy to Clipboard
             Class<?> blockArrayClipboardClass = Class.forName("com.sk89q.worldedit.extent.clipboard.BlockArrayClipboard");
             Object clipboard = blockArrayClipboardClass.getConstructor(Class.forName("com.sk89q.worldedit.regions.Region")).newInstance(region);
-            clipboard.getClass().getMethod("setOrigin", Class.forName("com.sk89q.worldedit.math.BlockVector3")).invoke(clipboard, region.getClass().getMethod("getMinimumPoint").invoke(region));
+            clipboard.getClass().getMethod("setOrigin", Class.forName("com.sk89q.worldedit.math.BlockVector3"))
+                    .invoke(clipboard, region.getClass().getMethod("getMinimumPoint").invoke(region));
 
             Class<?> forwardExtentCopyClass = Class.forName("com.sk89q.worldedit.function.operation.ForwardExtentCopy");
             Object copyOperation = forwardExtentCopyClass.getConstructor(
-                Class.forName("com.sk89q.worldedit.extent.Extent"), 
-                Class.forName("com.sk89q.worldedit.regions.Region"), 
-                Class.forName("com.sk89q.worldedit.extent.Extent"), 
+                Class.forName("com.sk89q.worldedit.extent.Extent"),
+                Class.forName("com.sk89q.worldedit.regions.Region"),
+                Class.forName("com.sk89q.worldedit.extent.Extent"),
                 Class.forName("com.sk89q.worldedit.math.BlockVector3")
             ).newInstance(world, region, clipboard, region.getClass().getMethod("getMinimumPoint").invoke(region));
 
-            // Run the blocking copy + file save asynchronously
-            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            Runnable writeFileTask = () -> SchedulerUtil.runAsync(plugin, () -> {
                 try {
-                    Class<?> operationsClass = Class.forName("com.sk89q.worldedit.function.operation.Operations");
-                    operationsClass.getMethod("complete", Class.forName("com.sk89q.worldedit.function.operation.Operation")).invoke(null, copyOperation);
-
-                    // Save to File
                     Class<?> builtInClipboardFormatClass = Class.forName("com.sk89q.worldedit.extent.clipboard.io.BuiltInClipboardFormat");
                     Object format = builtInClipboardFormatClass.getField("SPONGE_SCHEMATIC").get(null);
-                    
+
                     try (OutputStream os = new FileOutputStream(file)) {
                         Object writer = format.getClass().getMethod("getWriter", OutputStream.class).invoke(format, os);
                         writer.getClass().getMethod("write", Class.forName("com.sk89q.worldedit.extent.clipboard.Clipboard")).invoke(writer, clipboard);
                         writer.getClass().getMethod("close").invoke(writer);
                     }
-
-                    if (callback != null) {
-                        Bukkit.getScheduler().runTask(plugin, () -> callback.accept(true));
-                    }
+                    invokeCallback(plugin, callbackLoc, callback, true);
                 } catch (Exception e) {
                     e.printStackTrace();
-                    if (callback != null) {
-                        Bukkit.getScheduler().runTask(plugin, () -> callback.accept(false));
-                    }
+                    invokeCallback(plugin, callbackLoc, callback, false);
                 }
             });
+
+            if (isFaweEnabled()) {
+                SchedulerUtil.runAsync(plugin, () -> {
+                    try {
+                        Class<?> operationsClass = Class.forName("com.sk89q.worldedit.function.operation.Operations");
+                        operationsClass.getMethod("complete", Class.forName("com.sk89q.worldedit.function.operation.Operation")).invoke(null, copyOperation);
+                        writeFileTask.run();
+                    } catch (Exception e) {
+                        e.printStackTrace();
+                        invokeCallback(plugin, callbackLoc, callback, false);
+                    }
+                });
+            } else {
+                // Standard WorldEdit requires world reads on the region/main thread
+                SchedulerUtil.runRegion(plugin, callbackLoc, () -> {
+                    try {
+                        Class<?> operationsClass = Class.forName("com.sk89q.worldedit.function.operation.Operations");
+                        operationsClass.getMethod("complete", Class.forName("com.sk89q.worldedit.function.operation.Operation")).invoke(null, copyOperation);
+                        writeFileTask.run();
+                    } catch (Exception e) {
+                        e.printStackTrace();
+                        invokeCallback(plugin, callbackLoc, callback, false);
+                    }
+                });
+            }
         } catch (Exception e) {
             e.printStackTrace();
-            if (callback != null) Bukkit.getScheduler().runTask(plugin, () -> callback.accept(false));
+            invokeCallback(plugin, callbackLoc, callback, false);
         }
     }
 
-    public static void pasteSchematic(org.bukkit.plugin.Plugin plugin, com.fabian.xrooms.models.Room room) {
+    public static void pasteSchematic(Plugin plugin, com.fabian.xrooms.models.Room room) {
         pasteSchematic(plugin, room, null);
     }
 
-    public static void pasteSchematic(org.bukkit.plugin.Plugin plugin, com.fabian.xrooms.models.Room room, Consumer<Boolean> callback) {
+    public static void pasteSchematic(Plugin plugin, com.fabian.xrooms.models.Room room, Consumer<Boolean> callback) {
         File schematicsFolder = new File(plugin.getDataFolder(), "schematics");
         File file = new File(schematicsFolder, room.getName() + ".schem");
         DebugLogger.debug("WorldEditUtils", "Pasting schematic for room " + room.getName() + " (file=" + file.getName() + ")");
         if (!file.exists()) {
-            if (callback != null) Bukkit.getScheduler().runTask(plugin, () -> callback.accept(false));
+            invokeCallback(plugin, null, callback, false);
             return;
         }
 
-        try {
-            Class<?> bukkitAdapterClass = Class.forName("com.sk89q.worldedit.bukkit.BukkitAdapter");
-            Class<?> clipboardFormatsClass = Class.forName("com.sk89q.worldedit.extent.clipboard.io.ClipboardFormats");
-            Object format = clipboardFormatsClass.getMethod("findByFile", File.class).invoke(null, file);
-            if (format == null) {
-                if (callback != null) Bukkit.getScheduler().runTask(plugin, () -> callback.accept(false));
-                return;
-            }
-
-            Object clipboard;
-            try (InputStream is = new FileInputStream(file)) {
-                Object reader = format.getClass().getMethod("getReader", InputStream.class).invoke(format, is);
-                clipboard = reader.getClass().getMethod("read").invoke(reader);
-                reader.getClass().getMethod("close").invoke(reader);
-            }
-
-            if (clipboard == null) {
-                if (callback != null) Bukkit.getScheduler().runTask(plugin, () -> callback.accept(false));
-                return;
-            }
-
-            org.bukkit.World bukkitWorld = Bukkit.getWorld(room.getWorldName());
-            if (bukkitWorld == null) {
-                if (callback != null) Bukkit.getScheduler().runTask(plugin, () -> callback.accept(false));
-                return;
-            }
-            Object world = bukkitAdapterClass.getMethod("adapt", org.bukkit.World.class).invoke(null, bukkitWorld);
-
-            Class<?> worldEditClass = Class.forName("com.sk89q.worldedit.WorldEdit");
-            Object worldEdit = worldEditClass.getMethod("getInstance").invoke(null);
-            
-            // EditSession
-            Object editSession = worldEdit.getClass().getMethod("newEditSession", Class.forName("com.sk89q.worldedit.world.World")).invoke(worldEdit, world);
-            
-            Class<?> clipboardHolderClass = Class.forName("com.sk89q.worldedit.session.ClipboardHolder");
-            Object holder = clipboardHolderClass.getConstructor(Class.forName("com.sk89q.worldedit.extent.clipboard.Clipboard")).newInstance(clipboard);
-
-            Class<?> blockVector3Class = Class.forName("com.sk89q.worldedit.math.BlockVector3");
-            Object pastePos = blockVector3Class.getMethod("at", double.class, double.class, double.class).invoke(null, room.getMinX(), room.getMinY(), room.getMinZ());
-
-            Object pasteOperation = holder.getClass().getMethod("createPaste", Class.forName("com.sk89q.worldedit.extent.Extent")).invoke(holder, editSession);
-            pasteOperation.getClass().getMethod("to", blockVector3Class).invoke(pasteOperation, pastePos);
-            pasteOperation.getClass().getMethod("ignoreAirBlocks", boolean.class).invoke(pasteOperation, false);
-
-            // Run the blocking paste operation asynchronously
-            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-                try {
-                    DebugLogger.debug("WorldEditUtils", "Starting async paste for room " + room.getName());
-                    Class<?> operationsClass = Class.forName("com.sk89q.worldedit.function.operation.Operations");
-                    operationsClass.getMethod("complete", Class.forName("com.sk89q.worldedit.function.operation.Operation")).invoke(null, pasteOperation);
-                    
-                    editSession.getClass().getMethod("close").invoke(editSession);
-                    DebugLogger.debug("WorldEditUtils", "Paste completed for room " + room.getName());
-
-                    if (callback != null) {
-                        Bukkit.getScheduler().runTask(plugin, () -> callback.accept(true));
-                    }
-                } catch (Exception e) {
-                    e.printStackTrace();
-                    if (callback != null) {
-                        Bukkit.getScheduler().runTask(plugin, () -> callback.accept(false));
-                    }
-                }
-            });
-        } catch (Exception e) {
-            e.printStackTrace();
-            if (callback != null) Bukkit.getScheduler().runTask(plugin, () -> callback.accept(false));
+        org.bukkit.World bukkitWorld = Bukkit.getWorld(room.getWorldName());
+        if (bukkitWorld == null) {
+            invokeCallback(plugin, null, callback, false);
+            return;
         }
+        Location anchorLoc = new Location(bukkitWorld, room.getMinX(), room.getMinY(), room.getMinZ());
+
+        SchedulerUtil.runAsync(plugin, () -> {
+            try {
+                Class<?> bukkitAdapterClass = Class.forName("com.sk89q.worldedit.bukkit.BukkitAdapter");
+                Class<?> clipboardFormatsClass = Class.forName("com.sk89q.worldedit.extent.clipboard.io.ClipboardFormats");
+                Object format = clipboardFormatsClass.getMethod("findByFile", File.class).invoke(null, file);
+                if (format == null) {
+                    invokeCallback(plugin, anchorLoc, callback, false);
+                    return;
+                }
+
+                Object clipboard;
+                try (InputStream is = new FileInputStream(file)) {
+                    Object reader = format.getClass().getMethod("getReader", InputStream.class).invoke(format, is);
+                    clipboard = reader.getClass().getMethod("read").invoke(reader);
+                    reader.getClass().getMethod("close").invoke(reader);
+                }
+
+                if (clipboard == null) {
+                    invokeCallback(plugin, anchorLoc, callback, false);
+                    return;
+                }
+
+                Object world = bukkitAdapterClass.getMethod("adapt", org.bukkit.World.class).invoke(null, bukkitWorld);
+                Class<?> worldEditClass = Class.forName("com.sk89q.worldedit.WorldEdit");
+                Object worldEdit = worldEditClass.getMethod("getInstance").invoke(null);
+
+                Class<?> clipboardHolderClass = Class.forName("com.sk89q.worldedit.session.ClipboardHolder");
+                Object holder = clipboardHolderClass.getConstructor(Class.forName("com.sk89q.worldedit.extent.clipboard.Clipboard")).newInstance(clipboard);
+
+                Class<?> blockVector3Class = Class.forName("com.sk89q.worldedit.math.BlockVector3");
+                Object pastePos = blockVector3Class.getMethod("at", double.class, double.class, double.class)
+                        .invoke(null, room.getMinX(), room.getMinY(), room.getMinZ());
+
+                Runnable pasteAction = () -> {
+                    try {
+                        DebugLogger.debug("WorldEditUtils", "Starting paste for room " + room.getName());
+                        Object editSession = worldEdit.getClass().getMethod("newEditSession", Class.forName("com.sk89q.worldedit.world.World")).invoke(worldEdit, world);
+                        Object pasteOperation = holder.getClass().getMethod("createPaste", Class.forName("com.sk89q.worldedit.extent.Extent")).invoke(holder, editSession);
+                        pasteOperation.getClass().getMethod("to", blockVector3Class).invoke(pasteOperation, pastePos);
+                        pasteOperation.getClass().getMethod("ignoreAirBlocks", boolean.class).invoke(pasteOperation, false);
+
+                        Class<?> operationsClass = Class.forName("com.sk89q.worldedit.function.operation.Operations");
+                        operationsClass.getMethod("complete", Class.forName("com.sk89q.worldedit.function.operation.Operation")).invoke(null, pasteOperation);
+                        editSession.getClass().getMethod("close").invoke(editSession);
+
+                        DebugLogger.debug("WorldEditUtils", "Paste completed for room " + room.getName());
+                        invokeCallback(plugin, anchorLoc, callback, true);
+                    } catch (Exception e) {
+                        e.printStackTrace();
+                        invokeCallback(plugin, anchorLoc, callback, false);
+                    }
+                };
+
+                if (isFaweEnabled()) {
+                    pasteAction.run();
+                } else {
+                    SchedulerUtil.runRegion(plugin, anchorLoc, pasteAction);
+                }
+            } catch (Exception e) {
+                e.printStackTrace();
+                invokeCallback(plugin, anchorLoc, callback, false);
+            }
+        });
     }
 }
