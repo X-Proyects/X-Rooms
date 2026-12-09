@@ -68,7 +68,7 @@ public class XRooms extends JavaPlugin {
         instance = this;
 
         if (!xapiReady) {
-            this.xapiReady = XAPIBootstrapper.ensurePresent(this);
+            this.xapiReady = XAPIBootstrapper.ensurePresentOnEnable(this);
         }
         if (!xapiReady) {
             getLogger().severe("X-API is not loaded yet. Disabling X-Rooms until the server restarts.");

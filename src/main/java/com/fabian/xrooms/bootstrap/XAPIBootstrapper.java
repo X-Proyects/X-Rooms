@@ -2,6 +2,8 @@ package com.fabian.xrooms.bootstrap;
 
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
+import org.bukkit.plugin.Plugin;
+import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.BufferedReader;
@@ -9,6 +11,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
@@ -20,12 +23,14 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Auto-downloader and offline bundled fallback extractor for X-API.
- * Call {@link #ensurePresent(JavaPlugin)} inside {@code onLoad()}.
+ * Auto-downloader and dynamic hot-loader for X-API.
+ * Call {@link #ensurePresent(JavaPlugin)} inside {@code onLoad()}, and optionally
+ * {@link #ensurePresentOnEnable(JavaPlugin)} inside {@code onEnable()} if {@code onLoad()} returned {@code false}.
  */
 public final class XAPIBootstrapper {
 
     private static final String JAR_NAME = "X-API.jar";
+    private static final String USER_AGENT = "X-Rooms-AutoDownloader/1.5.1 (https://github.com/X-Proyects/X-Rooms)";
     private static final String[] MODRINTH_SLUGS = {"x-api", "xapi"};
     private static final String MODRINTH_VERSION_TEMPLATE =
             "https://api.modrinth.com/v2/project/%s/version?limit=1";
@@ -43,17 +48,38 @@ public final class XAPIBootstrapper {
     }
 
     /**
-     * Ensures X-API is installed in {@code plugins/}.
+     * Ensures X-API is installed, loaded, and visible to {@code plugin}'s classloader.
      *
-     * @return {@code true} if X-API is already loaded and ready; {@code false} if it was
-     *         just downloaded/extracted (or missing) and a server restart is required.
+     * @return {@code true} if X-API is loaded and accessible; {@code false} if a server restart is required.
      */
-    @SuppressWarnings("deprecation")
     public static boolean ensurePresent(JavaPlugin plugin) {
+        return ensurePresent(plugin, false);
+    }
+
+    /**
+     * Retry entry point intended for {@code onEnable()} when {@code onLoad()} returned {@code false}.
+     * If X-API is already loaded but not yet enabled (e.g. deferred from {@code onLoad()} on Folia/Paper),
+     * attempts to enable it and link its classloader.
+     */
+    public static boolean ensurePresentOnEnable(JavaPlugin plugin) {
+        return ensurePresent(plugin, true);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static boolean ensurePresent(JavaPlugin plugin, boolean allowEnableExisting) {
         Logger log = plugin.getLogger();
 
-        if (Bukkit.getPluginManager().getPlugin("X-API") != null) {
-            return true;
+        Plugin existing = Bukkit.getPluginManager().getPlugin("X-API");
+        if (existing != null) {
+            if (allowEnableExisting && !existing.isEnabled()) {
+                try {
+                    Bukkit.getPluginManager().enablePlugin(existing);
+                } catch (Throwable t) {
+                    log.warning("Could not enable X-API dynamically: " + t.getMessage());
+                    return false;
+                }
+            }
+            return ensureClassLoaderAccess(plugin, existing, log);
         }
 
         File pluginsDir = plugin.getDataFolder().getParentFile();
@@ -63,7 +89,13 @@ public final class XAPIBootstrapper {
         File xapiJar = new File(pluginsDir, JAR_NAME);
 
         if (xapiJar.exists() && isValidJarFile(xapiJar)) {
-            log.warning("X-API.jar found in plugins/ but is not loaded yet. Please restart the server.");
+            if (!allowEnableExisting) {
+                log.info("X-API.jar found in plugins/ but not loaded yet. Attempting dynamic load...");
+            }
+            if (loadAndEnable(plugin, xapiJar, log)) {
+                return true;
+            }
+            log.warning("X-API.jar could not be loaded dynamically. Please restart the server.");
             return false;
         }
         if (xapiJar.exists()) {
@@ -71,22 +103,31 @@ public final class XAPIBootstrapper {
             xapiJar.delete();
         }
 
-        String userAgent = "X-Rooms-AutoDownloader/" + plugin.getDescription().getVersion()
-                + " (https://github.com/fabianfamr/X-Rooms)";
-
         log.info("X-API not found. Attempting automatic download...");
-        boolean downloaded = downloadXAPI(xapiJar, userAgent, log);
+        boolean downloaded = downloadXAPI(xapiJar, log);
 
         if (downloaded) {
             log.info("X-API downloaded successfully to plugins/" + JAR_NAME);
+            if (loadAndEnable(plugin, xapiJar, log)) {
+                return true;
+            }
             log.warning("A server restart is required to load X-API.");
-            broadcastAdminNotice(
-                    "&8[&b" + plugin.getName() + "&8] &eX-API was downloaded automatically. Please restart the server.");
+            Bukkit.broadcast(
+                    ChatColor.translateAlternateColorCodes('&',
+                            "&8[&b" + plugin.getName() + "&8] &eX-API was downloaded automatically. Please restart the server."),
+                    "bukkit.broadcast.admin"
+            );
         } else if (extractBundledXAPI(plugin, xapiJar, log)) {
             log.info("Extracted bundled X-API.jar to plugins/" + JAR_NAME + " (offline fallback).");
+            if (loadAndEnable(plugin, xapiJar, log)) {
+                return true;
+            }
             log.warning("A server restart is required to load X-API.");
-            broadcastAdminNotice(
-                    "&8[&b" + plugin.getName() + "&8] &eBundled X-API was extracted automatically. Please restart the server.");
+            Bukkit.broadcast(
+                    ChatColor.translateAlternateColorCodes('&',
+                            "&8[&b" + plugin.getName() + "&8] &eBundled X-API was extracted automatically. Please restart the server."),
+                    "bukkit.broadcast.admin"
+            );
         } else {
             log.severe("Could not auto-download or extract X-API. Please install it manually in plugins/");
             log.severe("Download X-API from Modrinth (https://modrinth.com/plugin/x-api) or SpigotMC (https://www.spigotmc.org/resources/140963/).");
@@ -95,18 +136,104 @@ public final class XAPIBootstrapper {
     }
 
     @SuppressWarnings("deprecation")
-    private static void broadcastAdminNotice(String message) {
+    private static boolean loadAndEnable(JavaPlugin caller, File jarFile, Logger log) {
         try {
-            Bukkit.broadcast(
-                    ChatColor.translateAlternateColorCodes('&', message),
-                    "bukkit.broadcast.admin"
-            );
-        } catch (Throwable ignored) {
+            PluginManager pm = Bukkit.getPluginManager();
+            Plugin loadedPlugin = pm.getPlugin("X-API");
+            if (loadedPlugin == null) {
+                loadedPlugin = pm.loadPlugin(jarFile);
+                if (loadedPlugin == null) {
+                    return false;
+                }
+                loadedPlugin.onLoad();
+            }
+
+            if (!loadedPlugin.isEnabled()) {
+                pm.enablePlugin(loadedPlugin);
+            }
+
+            if (!loadedPlugin.isEnabled()) {
+                log.warning("X-API could not be enabled dynamically.");
+                return false;
+            }
+
+            if (!ensureClassLoaderAccess(caller, loadedPlugin, log)) {
+                log.warning("X-API was enabled, but " + caller.getName()
+                        + "'s classloader could not be linked dynamically. A server restart is required.");
+                return false;
+            }
+
+            log.info("X-API v" + loadedPlugin.getDescription().getVersion() + " loaded and enabled dynamically! No restart required.");
+            return true;
+        } catch (Throwable t) {
+            log.warning("Could not dynamically load X-API: " + t.getMessage());
+            return false;
+        }
+    }
+
+    private static boolean ensureClassLoaderAccess(JavaPlugin plugin, Plugin xapiPlugin, Logger log) {
+        if (canLoadXAPI(plugin)) {
+            return true;
+        }
+
+        try {
+            ClassLoader callerLoader = plugin.getClass().getClassLoader();
+            ClassLoader xapiLoader = xapiPlugin.getClass().getClassLoader();
+
+            // Paper 1.19.3+: ConfiguredPluginClassLoader#getGroup() -> PluginClassLoaderGroup#add(ConfiguredPluginClassLoader)
+            Method getGroupMethod = callerLoader.getClass().getMethod("getGroup");
+            Object callerGroup = getGroupMethod.invoke(callerLoader);
+            if (callerGroup != null) {
+                Class<?> configuredLoaderClass = findInterface(
+                        callerLoader.getClass(),
+                        "io.papermc.paper.plugin.provider.classloader.ConfiguredPluginClassLoader"
+                );
+                Class<?> groupClass = findInterface(
+                        callerGroup.getClass(),
+                        "io.papermc.paper.plugin.provider.classloader.PluginClassLoaderGroup"
+                );
+                if (configuredLoaderClass != null && groupClass != null && configuredLoaderClass.isInstance(xapiLoader)) {
+                    Method addMethod = groupClass.getMethod("add", configuredLoaderClass);
+                    addMethod.invoke(callerGroup, xapiLoader);
+                }
+            }
+        } catch (Throwable t) {
+            log.warning("Could not link X-API into " + plugin.getName() + "'s classloader group: " + t.getMessage());
+        }
+
+        if (canLoadXAPI(plugin)) {
+            log.info("Linked X-API dynamically into " + plugin.getName() + "'s classloader.");
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean canLoadXAPI(JavaPlugin plugin) {
+        try {
+            Class.forName("com.fabian.xapi.XAPI", false, plugin.getClass().getClassLoader());
+            return true;
+        } catch (ClassNotFoundException | LinkageError e) {
+            return false;
+        }
+    }
+
+    private static Class<?> findInterface(Class<?> startClass, String interfaceName) {
+        for (Class<?> c = startClass; c != null; c = c.getSuperclass()) {
+            for (Class<?> iface : c.getInterfaces()) {
+                if (interfaceName.equals(iface.getName())) {
+                    return iface;
+                }
+            }
+        }
+        try {
+            return Class.forName(interfaceName, false, startClass.getClassLoader());
+        } catch (ClassNotFoundException e) {
+            return null;
         }
     }
 
     private static boolean extractBundledXAPI(JavaPlugin plugin, File destination, Logger log) {
-        String[] resourcePaths = {"lib/" + JAR_NAME, "libs/" + JAR_NAME, JAR_NAME};
+        String[] resourcePaths = {"libs/" + JAR_NAME, "lib/" + JAR_NAME, JAR_NAME};
         for (String resourcePath : resourcePaths) {
             try (InputStream in = plugin.getResource(resourcePath)) {
                 if (in == null) {
@@ -131,30 +258,30 @@ public final class XAPIBootstrapper {
         return false;
     }
 
-    private static boolean downloadXAPI(File destination, String userAgent, Logger log) {
+    private static boolean downloadXAPI(File destination, Logger log) {
         // 1. Modrinth (tries both x-api and xapi slugs)
         for (String slug : MODRINTH_SLUGS) {
-            String modrinthUrl = resolveModrinthUrl(slug, userAgent, log);
-            if (modrinthUrl != null && downloadFrom(modrinthUrl, destination, userAgent, log)) {
+            String modrinthUrl = resolveModrinthUrl(slug, log);
+            if (modrinthUrl != null && downloadFrom(modrinthUrl, destination, log)) {
                 return true;
             }
         }
 
         // 2. GitHub Releases fallback
-        String githubUrl = resolveGitHubReleaseUrl(userAgent, log);
-        if (githubUrl != null && downloadFrom(githubUrl, destination, userAgent, log)) {
+        String githubUrl = resolveGitHubReleaseUrl(log);
+        if (githubUrl != null && downloadFrom(githubUrl, destination, log)) {
             return true;
         }
 
-        // 3. Spiget fallback
-        return downloadFrom(SPIGET_DOWNLOAD_URL, destination, userAgent, log);
+        // 3. Spiget fallback (note: returns HTTP 403 if Spigot resource uses external download URL)
+        return downloadFrom(SPIGET_DOWNLOAD_URL, destination, log);
     }
 
-    private static boolean downloadFrom(String urlStr, File destination, String userAgent, Logger log) {
-        return downloadFrom(urlStr, destination, userAgent, log, 0);
+    private static boolean downloadFrom(String urlStr, File destination, Logger log) {
+        return downloadFrom(urlStr, destination, log, 0);
     }
 
-    private static boolean downloadFrom(String urlStr, File destination, String userAgent, Logger log, int redirectDepth) {
+    private static boolean downloadFrom(String urlStr, File destination, Logger log, int redirectDepth) {
         if (redirectDepth > 5) {
             log.warning("Too many redirects from " + urlStr);
             return false;
@@ -163,10 +290,9 @@ public final class XAPIBootstrapper {
         HttpURLConnection conn = null;
         File tempFile = new File(destination.getParentFile(), destination.getName() + ".part");
         try {
-            URI baseUri = URI.create(urlStr);
-            URL url = baseUri.toURL();
+            URL url = URI.create(urlStr).toURL();
             conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestProperty("User-Agent", userAgent);
+            conn.setRequestProperty("User-Agent", USER_AGENT);
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(30000);
             conn.setInstanceFollowRedirects(true);
@@ -178,8 +304,7 @@ public final class XAPIBootstrapper {
                 String location = conn.getHeaderField("Location");
                 conn.disconnect();
                 if (location != null && !location.isEmpty()) {
-                    String resolvedUrl = baseUri.resolve(location).toString();
-                    return downloadFrom(resolvedUrl, destination, userAgent, log, redirectDepth + 1);
+                    return downloadFrom(location, destination, log, redirectDepth + 1);
                 }
                 return false;
             }
@@ -234,9 +359,9 @@ public final class XAPIBootstrapper {
         }
     }
 
-    private static String resolveModrinthUrl(String slug, String userAgent, Logger log) {
+    private static String resolveModrinthUrl(String slug, Logger log) {
         String apiUrl = String.format(MODRINTH_VERSION_TEMPLATE, slug);
-        String json = fetchJson(apiUrl, userAgent, log);
+        String json = fetchJson(apiUrl, log);
         if (json == null) {
             return null;
         }
@@ -248,8 +373,8 @@ public final class XAPIBootstrapper {
         return null;
     }
 
-    private static String resolveGitHubReleaseUrl(String userAgent, Logger log) {
-        String json = fetchJson(GITHUB_LATEST_RELEASE_API, userAgent, log);
+    private static String resolveGitHubReleaseUrl(Logger log) {
+        String json = fetchJson(GITHUB_LATEST_RELEASE_API, log);
         if (json == null) {
             return null;
         }
@@ -261,12 +386,12 @@ public final class XAPIBootstrapper {
         return null;
     }
 
-    private static String fetchJson(String apiUrl, String userAgent, Logger log) {
+    private static String fetchJson(String apiUrl, Logger log) {
         HttpURLConnection conn = null;
         try {
             URL url = URI.create(apiUrl).toURL();
             conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestProperty("User-Agent", userAgent);
+            conn.setRequestProperty("User-Agent", USER_AGENT);
             conn.setRequestProperty("Accept", "application/json");
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(10000);
