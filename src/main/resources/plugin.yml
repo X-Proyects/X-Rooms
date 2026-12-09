@@ -1,5 +1,5 @@
 name: X-Rooms
-version: 1.5
+version: 1.5.1
 main: com.fabian.xrooms.XRooms
 api-version: 1.13
 folia-supported: true
@@ -12,8 +12,7 @@ commands:
     description: Main command for X-Rooms
     aliases: [xr, rooms, room]
 
-depend: [X-API]
-softdepend: [WorldEdit, FastAsyncWorldEdit, PlaceholderAPI, DecentHolograms, HolographicDisplays]
+softdepend: [X-API, WorldEdit, FastAsyncWorldEdit, PlaceholderAPI, DecentHolograms, HolographicDisplays]
 
 permissions:
   xrooms.admin.*:

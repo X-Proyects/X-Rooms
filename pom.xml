@@ -6,7 +6,7 @@
 
     <groupId>com.fabian.xrooms</groupId>
     <artifactId>X-Rooms</artifactId>
-    <version>1.5</version>
+    <version>1.5.1</version>
 
     <url>https://github.com/fabianfamr/X-Rooms</url>
     <inceptionYear>2026</inceptionYear>
@@ -128,6 +128,19 @@
 
     <build>
         <finalName>X-Rooms</finalName>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>false</filtering>
+            </resource>
+            <resource>
+                <directory>lib</directory>
+                <targetPath>lib</targetPath>
+                <includes>
+                    <include>X-API.jar</include>
+                </includes>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
